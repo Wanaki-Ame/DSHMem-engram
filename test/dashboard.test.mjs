@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fakeClock, identity, makeService } from './helpers/core.mjs'
+import { codeOf, fakeClock, identity, makeService } from './helpers/core.mjs'
 import { MEMORY_RPC_CHANNEL, createMemoryRpcHandler, registerMemoryRpc } from '../dist/host/rpc.js'
 
 test('inventory reports live, revoked, and expired records with filters and paging', async () => {
@@ -67,7 +67,7 @@ test('inventory reports live, revoked, and expired records with filters and pagi
   await service.close()
 })
 
-test('the memory RPC handler serves only valid read-only list requests', async () => {
+test('the memory RPC handler validates list requests', async () => {
   const { service } = await makeService()
   const id = identity()
   await service.remember(id, {
@@ -92,6 +92,140 @@ test('the memory RPC handler serves only valid read-only list requests', async (
   assert.equal(badShape.ok, false)
   assert.equal(badShape.error.code, 'INVALID_INPUT')
   await service.close()
+})
+
+test('owner-page writes share service rules and expose partition targets', async () => {
+  const { service } = await makeService()
+  const id = identity()
+  const existing = await service.remember(id, {
+    content: '项目已有记忆', kind: 'fact', source: 'agent-tool', sessionId: id.sessionId,
+  })
+  const inventory = service.inventory()
+  assert.equal(inventory.writable, true)
+  assert.equal(inventory.allowGlobal, true)
+  const projectPartition = inventory.partitions.find(partition => partition.scope === 'project')
+  assert.ok(projectPartition)
+  assert.equal(typeof projectPartition.scopeId, 'string')
+  assert.ok(projectPartition.live >= 1)
+
+  await assert.rejects(
+    () => service.rememberAsOwner({ content: '未知项目', kind: 'fact', scope: 'project', projectKey: 'c:\\nope' }),
+    error => codeOf(error) === 'INVALID_INPUT',
+  )
+  await assert.rejects(
+    () => service.rememberAsOwner({ content: 'x', kind: 'fact', scope: 'session' }),
+    error => codeOf(error) === 'INVALID_INPUT',
+  )
+  await assert.rejects(
+    () => service.rememberAsOwner({ content: 'x', kind: 'scratch', scope: 'global' }),
+    error => codeOf(error) === 'INVALID_INPUT',
+  )
+
+  const created = await service.rememberAsOwner({
+    content: '页面新增全局偏好', kind: 'preference', scope: 'global', importance: 4, tags: ['page'],
+  })
+  assert.equal(created.status, 'created')
+  assert.equal(created.scope, 'global')
+  const createdItem = service.inventory().items.find(item => item.id === created.id)
+  assert.equal(createdItem.source, 'user')
+
+  const createdProject = await service.rememberAsOwner({
+    content: '页面新增项目决定', kind: 'decision', scope: 'project', projectKey: projectPartition.scopeId,
+  })
+  assert.equal(createdProject.status, 'created')
+  assert.equal(createdProject.scope, 'project')
+  assert.equal(service.inventory({ scope: 'project' }).items.some(item => item.id === createdProject.id), true)
+
+  const updated = await service.updateAsOwner({
+    memoryId: created.id, expectedRev: created.rev,
+    content: '页面更新全局偏好', tags: ['page', 'edited'], importance: 5,
+  })
+  assert.equal(updated.rev, created.rev + 1)
+  const editedItem = service.inventory().items.find(item => item.id === created.id)
+  assert.equal(editedItem.content, '页面更新全局偏好')
+  assert.deepEqual(editedItem.tags, ['page', 'edited'])
+
+  await assert.rejects(
+    () => service.updateAsOwner({ memoryId: created.id, expectedRev: created.rev, content: '过期修订' }),
+    error => codeOf(error) === 'REV_CONFLICT',
+  )
+  const revoked = await service.forgetAsOwner({
+    memoryId: created.id, expectedRev: updated.rev, mode: 'invalidate', reason: '页面作废',
+  })
+  assert.deepEqual(revoked, { status: 'invalidated', id: created.id })
+  await assert.rejects(
+    () => service.updateAsOwner({ memoryId: created.id, expectedRev: updated.rev + 1, content: '不可编辑的作废记录' }),
+    error => codeOf(error) === 'NOT_FOUND',
+  )
+  const deleted = await service.forgetAsOwner({ memoryId: createdProject.id, expectedRev: createdProject.rev })
+  assert.deepEqual(deleted, { status: 'deleted', id: createdProject.id })
+  const absent = await service.forgetAsOwner({ memoryId: 'missing-id', expectedRev: 1 })
+  assert.deepEqual(absent, { status: 'absent' })
+  assert.equal(service.inventory({ includeInvalidated: true }).items.some(item => item.id === existing.id), true)
+  await service.close()
+})
+
+test('the memory RPC handler validates and applies editor writes', async () => {
+  const { service } = await makeService()
+  const handler = createMemoryRpcHandler(service)
+  const created = await handler('create', {
+    content: '页面创建偏好', kind: 'preference', scope: 'global', importance: 4, tags: ['page'],
+  })
+  assert.equal(created.ok, true)
+  assert.equal(created.value.status, 'created')
+  assert.equal(created.value.scope, 'global')
+  const id = created.value.id
+
+  const updated = await handler('update', {
+    memoryId: id, expectedRev: created.value.rev, content: '页面更新偏好', importance: 5, tags: [],
+  })
+  assert.equal(updated.ok, true)
+  assert.equal(updated.value.id, id)
+  assert.equal(updated.value.rev, created.value.rev + 1)
+  const listed = await handler('list', { query: '页面更新偏好' })
+  assert.equal(listed.ok, true)
+  assert.equal(listed.value.items[0].id, id)
+
+  const badCreate = await handler('create', { content: '缺类型', scope: 'global' })
+  assert.equal(badCreate.ok, false)
+  assert.equal(badCreate.error.code, 'INVALID_INPUT')
+  const badUpdate = await handler('update', { memoryId: id, expectedRev: updated.value.rev })
+  assert.equal(badUpdate.ok, false)
+  assert.equal(badUpdate.error.code, 'INVALID_INPUT')
+  const conflict = await handler('update', { memoryId: id, expectedRev: created.value.rev, content: 'stale' })
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.error.code, 'REV_CONFLICT')
+  const badMode = await handler('forget', { memoryId: id, expectedRev: updated.value.rev, mode: 'purge' })
+  assert.equal(badMode.ok, false)
+  assert.equal(badMode.error.code, 'INVALID_INPUT')
+
+  const revoked = await handler('forget', {
+    memoryId: id, expectedRev: updated.value.rev, mode: 'invalidate', reason: '测试作废',
+  })
+  assert.equal(revoked.ok, true)
+  assert.deepEqual(revoked.value, { status: 'invalidated', id })
+  const absent = await handler('forget', { memoryId: 'missing', expectedRev: 1 })
+  assert.equal(absent.ok, true)
+  assert.deepEqual(absent.value, { status: 'absent' })
+  await service.close()
+})
+
+test('owner-page inventory reports writable and global-scope configuration', async () => {
+  const readOnly = await makeService({ config: { readOnly: true } })
+  assert.equal(readOnly.service.inventory().writable, false)
+  await assert.rejects(
+    () => readOnly.service.rememberAsOwner({ content: '不应写入', kind: 'fact', scope: 'global' }),
+    error => codeOf(error) === 'READ_ONLY',
+  )
+  await readOnly.service.close()
+
+  const noGlobal = await makeService({ config: { allowGlobal: false } })
+  assert.equal(noGlobal.service.inventory().allowGlobal, false)
+  await assert.rejects(
+    () => noGlobal.service.rememberAsOwner({ content: '禁用全局', kind: 'fact', scope: 'global' }),
+    error => codeOf(error) === 'SCOPE_UNAVAILABLE',
+  )
+  await noGlobal.service.close()
 })
 
 test('registerMemoryRpc waits for the optional connection service and owns its disposer', async () => {

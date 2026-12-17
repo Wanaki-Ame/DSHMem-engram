@@ -11,8 +11,9 @@
 - 增加任务检查点 `memory_checkpoint_save` / `memory_checkpoint_resume`、来源会话邻近扩展 `sessionWindow` 和 `memory_feedback` 反馈工具。
 - 配置卡新增 `autoCaptureExplicit` 与 `sessionWindow` 开关；显式记忆指令与自动召回可在同一回合同时生效（召回先于直存评估，确认消息最后注入）。
 - 客户端可视化升级：对话回合尾部的“记忆视图”摘要改为可展开的“Engram 本回合记忆”卡片，包含预算条、视图元信息、分层计数、全部诊断码的中英说明，以及从注入快照正文解析出的记录列表。
-- 新增侧栏“Engram 记忆”只读浏览页（`sidebar.panellist` id `engram` order 35 + `main` key `engram`）：汇总有效 / 已作废 / 已过期数量与作用域分布，支持内容 / 标签 / ID 检索、作用域 / 类型 / 状态过滤和分页加载。数据由 `MemoryService.inventory` 聚合，经需要认证的 Connection RPC 通道 `/dsh-engram-memory`（仅 `list`）读取；未提供写入端点。
-- 客户端清单声明 `@deepseek-ai/dsh-client-connection` 模块加载顺序依赖，页面按可选连接读取（不可用时给出可重试提示）；新增 `test/dashboard.test.mjs` 覆盖聚合、过滤、分页、RPC 校验与可选连接注册，并扩展 `test/client.test.mjs` 的槽位、卡片和页面渲染断言。
+- 新增侧栏“Engram 记忆”页（`sidebar.panellist` id `engram` order 35 + `main` key `engram`）：汇总有效 / 已作废 / 已过期数量与作用域分布，支持内容 / 标签 / ID 检索、作用域 / 类型 / 状态过滤和分页加载。
+- 记忆页支持用户直接编辑：右上角“新建记忆”（内容 / 类型 / 保存到全局或已有项目分区 / 标签）、每条有效记录的“编辑”（正文 / 重要度 / 标签，带修订冲突处理）、“作废”（可选原因）和“删除”（二次确认）；作废与过期记录仅可查看，`readOnly` 配置下禁用编辑入口并展示说明。数据经认证的 Connection RPC 通道 `/dsh-engram-memory` 读写：`list` 调用 `MemoryService.inventory`（新增 `writable`、`allowGlobal`、`partitions`），`create` / `update` / `forget` 调用新增的 `rememberAsOwner` / `updateAsOwner` / `forgetAsOwner`，复用与 `memory_remember` / `memory_update` / `memory_forget` 相同的 `remember` / `update` / `forget` 规则，来源固定为 `user`。
+- 客户端清单声明 `@deepseek-ai/dsh-client-connection` 模块加载顺序依赖，页面按可选连接读写（不可用时给出可重试提示）；新增 `test/dashboard.test.mjs` 覆盖聚合、过滤、分页、归属页写入规则与 RPC 校验，并扩展 `test/client.test.mjs` 的槽位、卡片、页面渲染断言及新建 / 编辑 / 作废 / 删除交互流程测试。
 
 ## [0.4.0] - 2026-12-17
 

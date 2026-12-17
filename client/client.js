@@ -15,8 +15,9 @@
 // - the expandable "Engram 本回合记忆" / Engram turn memory card on `conversation.chat.turnTail`
 //   reads the injected `source.view` and record block from the Turn's context
 //   nodes through `useChat`;
-// - the read-only "Engram" sidebar page (`sidebar.panellist` + `main`) lists
-//   and filters memories through the authenticated host RPC channel.
+// - the editable "Engram" sidebar page (`sidebar.panellist` + `main`) lists,
+//   filters, creates, edits, revokes, and deletes memories through the
+//   authenticated host RPC channel.
 window.__ModuleLoader__.load({
   id: 'dsh-engram',
   factory: (require) => {
@@ -30,12 +31,26 @@ window.__ModuleLoader__.load({
     var NS = 'dshmem';
     // Bundle package name; DSH 0.3.0 keys bundle configuration slots by it.
     var PKG = 'dsh-engram';
-    // Sidebar panel id / matching main-panel key, and its authenticated read channel.
+    // Sidebar panel id / matching main-panel key, and its authenticated RPC channel.
     var PANEL_ID = 'engram';
     var MEMORY_CHANNEL = '/dsh-engram-memory';
     var h = react.createElement;
     var SCOPE_LABEL_KEYS = { session: 'scopeSession', project: 'scopeProject', global: 'scopeGlobal' };
     var KIND_LABEL_KEYS = { fact: 'kindFact', decision: 'kindDecision', preference: 'kindPreference', lesson: 'kindLesson', scratch: 'kindScratch' };
+    // Scratch memories are conversation-local; the page creates durable kinds only.
+    var CREATABLE_KINDS = ['fact', 'decision', 'preference', 'lesson'];
+    var ERROR_LABEL_KEYS = {
+      READ_ONLY: 'errReadOnly',
+      NOT_FOUND: 'errNotFound',
+      INVALID_INPUT: 'errInvalidInput',
+      SCOPE_UNAVAILABLE: 'errScopeUnavailable',
+      DUPLICATE_MEMORY: 'errDuplicate',
+      CAPACITY_REACHED: 'errCapacity',
+      CLOSED: 'errClosed',
+      STORE_ERROR: 'errStore',
+      PROVIDER_UNAVAILABLE: 'errProvider',
+      REV_CONFLICT: 'panelActionConflict',
+    };
     var LAYER_LABEL_KEYS = { profile: 'layerProfile', recall: 'layerRecall' };
     var DIAGNOSTIC_LABEL_KEYS = {
       'vector-degraded': 'diagVectorDegraded',
@@ -123,7 +138,7 @@ window.__ModuleLoader__.load({
       diagSessionWindowExpanded: '已补入同会话邻近记录',
       panelLabel: 'Engram',
       panelTitle: 'Engram 记忆',
-      panelIntro: '浏览、检索并检查 Engram 保存的记忆；此页面只在本机读取。',
+      panelIntro: '浏览、检索并直接编辑 Engram 保存的记忆；改动写入当前本机记忆库。',
       panelRefresh: '刷新',
       panelRefreshing: '刷新中…',
       panelSearchPlaceholder: '搜索记忆内容、标签或 ID',
@@ -148,12 +163,57 @@ window.__ModuleLoader__.load({
       panelUnavailable: '记忆接口不可用；请重载插件或重启 DSH 后再试。',
       panelEmpty: '没有匹配的记忆',
       panelEmptyNone: '还没有保存任何记忆',
-      panelEmptyHint: '在对话中使用“记住：”或“remember:”，或让模型调用 memory_remember 写入记忆。',
+      panelEmptyHint: '可以点击右上角“新建记忆”，或在对话中使用“记住：”/“remember:”保存。',
       panelEmptyFilteredHint: '没有符合当前检索或筛选条件的记录；可以清除条件后重试。',
       panelLoadMore: '加载更多',
       panelLoadingMore: '加载中…',
       panelRetry: '重试',
-      panelReadOnlyNote: '只读视图；新增与修改记忆请通过 memory_remember 等宿主工具完成。',
+      panelNew: '新建记忆',
+      panelEdit: '编辑',
+      panelDelete: '删除',
+      panelInvalidate: '作废',
+      panelSave: '保存',
+      panelSaving: '保存中…',
+      panelCancel: '取消',
+      panelDismiss: '关闭',
+      panelNewTitle: '新建记忆',
+      panelEditTitle: '编辑记忆',
+      panelContentLabel: '内容',
+      panelKindField: '类型',
+      panelTagsLabel: '标签（逗号分隔）',
+      panelTagsPlaceholder: '例如 test, deploy',
+      panelScopeField: '保存到',
+      panelScopeGlobal: '全局（所有项目）',
+      panelScopeProject: '项目',
+      panelNoCreateTargets: '当前没有可写入的作用域：全局已关闭且尚无项目分区。请先在项目会话中使用 memory_remember 保存一条记忆。',
+      panelConfirmDelete: '确定永久删除这条记忆？此操作不可恢复。',
+      panelConfirmDeleteAction: '确认删除',
+      panelConfirmInvalidate: '作废后保留记录用于审计，但不再参与召回；勾选“含已作废/过期”仍可看到它。',
+      panelConfirmInvalidateAction: '确认作废',
+      panelReasonPlaceholder: '作废原因（可选）',
+      panelCreated: '已创建记忆',
+      panelAlreadyStored: '已存在相同内容的记忆',
+      panelMetadataDiffers: '已存在相同内容但元数据不同的记忆',
+      panelUpdated: '已更新记忆',
+      panelDeleted: '已删除记忆',
+      panelInvalidatedNotice: '已作废记忆',
+      panelActionFailed: '操作失败',
+      panelActionConflict: '这条记忆已被其他操作修改，列表已刷新，请重新编辑。',
+      panelGone: '该记忆已不存在，列表已刷新',
+      panelContentRequired: '内容不能为空',
+      panelReadOnlyNote: '配置处于只读模式；关闭“只读模式”后可直接在此新增、编辑、作废或删除记忆。',
+      panelEditableNote: '可直接新增、编辑、作废或删除本机记忆；改动立即写入当前记忆库。',
+      panelGlobalLocked: '全局作用域已在配置中关闭，无法在页面编辑这条记录。',
+      panelWorking: '处理中…',
+      errReadOnly: '记忆库处于只读模式，未写入任何更改。',
+      errNotFound: '找不到这条有效记忆（可能已被删除、作废或过期）。',
+      errInvalidInput: '输入不合法，请检查内容、类型、作用域或修订号。',
+      errScopeUnavailable: '该作用域在当前环境不可用。',
+      errDuplicate: '新内容与已有记忆重复，请直接编辑已有记录。',
+      errCapacity: '该分区已达到记忆数量上限，请先删除一些记忆。',
+      errClosed: '记忆服务已停止，请重新加载插件。',
+      errStore: '记忆库读写失败，更改未保存。',
+      errProvider: '记忆检索提供方不可用。',
       recordUpdated: '更新于',
       recordExpires: '过期于',
       recordInvalidReason: '作废原因',
@@ -244,7 +304,7 @@ window.__ModuleLoader__.load({
       diagSessionWindowExpanded: 'Nearby records from the same session were added',
       panelLabel: 'Engram',
       panelTitle: 'Engram memory',
-      panelIntro: 'Browse, search, and inspect memories stored by Engram. This page reads your local store only.',
+      panelIntro: 'Browse, search, and edit memories stored by Engram. Changes are written to the local memory store.',
       panelRefresh: 'Refresh',
       panelRefreshing: 'Refreshing…',
       panelSearchPlaceholder: 'Search memory text, tags, or ID',
@@ -269,12 +329,57 @@ window.__ModuleLoader__.load({
       panelUnavailable: 'Memory service unavailable. Reload the plugin or restart DSH and try again.',
       panelEmpty: 'No matching memories',
       panelEmptyNone: 'No memories saved yet',
-      panelEmptyHint: 'Use "记住：" or "remember:" in chat, or ask the model to call memory_remember, to save one.',
+      panelEmptyHint: 'Use "New memory" above, or say "记住：" / "remember:" in chat, to save one.',
       panelEmptyFilteredHint: 'No records match the current search or filters. Clear them and try again.',
       panelLoadMore: 'Load more',
       panelLoadingMore: 'Loading…',
       panelRetry: 'Retry',
-      panelReadOnlyNote: 'Read-only view. Use memory tools such as memory_remember to add or change memories.',
+      panelNew: 'New memory',
+      panelEdit: 'Edit',
+      panelDelete: 'Delete',
+      panelInvalidate: 'Revoke',
+      panelSave: 'Save',
+      panelSaving: 'Saving…',
+      panelCancel: 'Cancel',
+      panelDismiss: 'Dismiss',
+      panelNewTitle: 'New memory',
+      panelEditTitle: 'Edit memory',
+      panelContentLabel: 'Content',
+      panelKindField: 'Kind',
+      panelTagsLabel: 'Tags (comma-separated)',
+      panelTagsPlaceholder: 'e.g. test, deploy',
+      panelScopeField: 'Save to',
+      panelScopeGlobal: 'Global (all projects)',
+      panelScopeProject: 'Project',
+      panelNoCreateTargets: 'No writable scope is available: global scope is off and no project partition exists yet. Save a project memory from chat first.',
+      panelConfirmDelete: 'Permanently delete this memory? This cannot be undone.',
+      panelConfirmDeleteAction: 'Delete permanently',
+      panelConfirmInvalidate: 'Revoking keeps the record for audit but excludes it from recall; it remains visible with "Include revoked/expired" checked.',
+      panelConfirmInvalidateAction: 'Revoke',
+      panelReasonPlaceholder: 'Reason for revoking (optional)',
+      panelCreated: 'Memory created',
+      panelAlreadyStored: 'A memory with the same content already exists',
+      panelMetadataDiffers: 'Same content is stored with different metadata',
+      panelUpdated: 'Memory updated',
+      panelDeleted: 'Memory deleted',
+      panelInvalidatedNotice: 'Memory revoked',
+      panelActionFailed: 'Action failed',
+      panelActionConflict: 'This memory was changed by another operation. The list was refreshed; edit it again.',
+      panelGone: 'That memory no longer exists; the list was refreshed',
+      panelContentRequired: 'Content is required',
+      panelReadOnlyNote: 'Configuration is in read-only mode. Turn off "Read-only mode" to create, edit, revoke, or delete memories here.',
+      panelEditableNote: 'Create, edit, revoke, or delete local memories here; changes are saved immediately.',
+      panelGlobalLocked: 'Global scope is disabled in configuration, so this record cannot be edited here.',
+      panelWorking: 'Working…',
+      errReadOnly: 'The memory store is in read-only mode; nothing was changed.',
+      errNotFound: 'That live memory was not found (it may have been deleted, revoked, or expired).',
+      errInvalidInput: 'The input is invalid; check the content, kind, scope, or revision.',
+      errScopeUnavailable: 'That scope is not available in this environment.',
+      errDuplicate: 'The content duplicates an existing memory; edit that record instead.',
+      errCapacity: 'This partition is at its memory limit; delete some memories first.',
+      errClosed: 'The memory service is stopped; reload the plugin.',
+      errStore: 'The memory store failed; changes were not saved.',
+      errProvider: 'A memory provider is unavailable.',
       recordUpdated: 'Updated',
       recordExpires: 'Expires',
       recordInvalidReason: 'Revoked because',
@@ -883,13 +988,16 @@ window.__ModuleLoader__.load({
     }
 
     function memoryPageError(error, translate) {
-      if (error !== null && typeof error === 'object' && error.code === 'unavailable') return translate('panelUnavailable');
-      if (error !== null && typeof error === 'object' && typeof error.message === 'string' && error.message !== '') return error.message;
+      if (error !== null && typeof error === 'object') {
+        if (error.code === 'unavailable') return translate('panelUnavailable');
+        const key = ERROR_LABEL_KEYS[error.code];
+        if (key !== undefined) return translate(key);
+      }
       return translate('panelLoadFailed');
     }
 
-    /** Call the read-only host inventory endpoint over the authenticated channel. */
-    async function fetchMemoryPage(connection, input, signal) {
+    /** Call one memory RPC endpoint over the authenticated connection. */
+    async function callMemoryRpc(connection, endpoint, payload, signal) {
       if (connection === null || connection === undefined
         || connection.rpc === null || typeof connection.rpc !== 'object'
         || typeof connection.rpc.call !== 'function') {
@@ -897,7 +1005,7 @@ window.__ModuleLoader__.load({
         error.code = 'unavailable';
         throw error;
       }
-      const result = await connection.rpc.call(MEMORY_CHANNEL, 'list', input, signal);
+      const result = await connection.rpc.call(MEMORY_CHANNEL, endpoint, payload, signal);
       if (result === null || typeof result !== 'object') throw new Error('invalid memory response');
       if (result.ok !== true) {
         const error = new Error(result.error !== null && typeof result.error === 'object' && typeof result.error.message === 'string'
@@ -908,11 +1016,32 @@ window.__ModuleLoader__.load({
           : 'error';
         throw error;
       }
-      const value = result.value;
+      return result.value;
+    }
+
+    /** Load one inventory page and validate its list shape. */
+    async function fetchMemoryPage(connection, input, signal) {
+      const value = await callMemoryRpc(connection, 'list', input, signal);
       if (value === null || typeof value !== 'object' || !Array.isArray(value.items)) {
         throw new Error('invalid memory response');
       }
       return value;
+    }
+
+    /** Split comma/newline-separated tag text into trimmed labels. */
+    function parseTagText(text) {
+      if (typeof text !== 'string' || text.trim() === '') return [];
+      return text.split(/[,，\n]+/u).map(tag => tag.trim()).filter(tag => tag !== '');
+    }
+
+    /** Human-readable failure text for an editor or action request. */
+    function actionErrorText(error, translate) {
+      if (error !== null && typeof error === 'object') {
+        if (error.code === 'unavailable') return translate('panelUnavailable');
+        const key = ERROR_LABEL_KEYS[error.code];
+        if (key !== undefined) return translate(key);
+      }
+      return translate('panelActionFailed');
     }
 
     var PANEL_CSS = `
@@ -937,12 +1066,13 @@ window.__ModuleLoader__.load({
 .engram-page-search { flex: 1 1 220px; min-width: 180px; }
 .engram-page-input, .engram-page-select { height: 34px; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; }
 .engram-page-input { width: 100%; }
+.engram-page-field .engram-page-select { width: 100%; }
 .engram-page-input:focus-visible, .engram-page-select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .engram-page-check { display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .engram-page-resultbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .engram-page-section-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
 .engram-page-more { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.engram-page-banner { border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 12px; background: var(--dsw-alias-bg-layer-1); }
+.engram-page-banner { position: sticky; top: 8px; z-index: 3; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--dsw-alias-label-secondary); font-size: 12px; background: var(--dsw-alias-bg-layer-1); }
 .engram-page-list { display: flex; flex-direction: column; gap: 8px; }
 .engram-page-card { border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .engram-page-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
@@ -959,6 +1089,22 @@ window.__ModuleLoader__.load({
 .engram-page-state strong { color: var(--dsw-alias-label-primary); font-weight: 600; font-size: 14px; }
 .engram-page-state-error { border-style: solid; border-color: var(--dsw-alias-state-error-primary); }
 .engram-page-note { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; margin: 0; }
+.engram-page-editor { margin: 0; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.engram-page-editor-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.3; font-weight: 600; }
+.engram-page-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.engram-page-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.engram-page-field-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
+.engram-page-textarea { width: 100%; min-height: 72px; resize: vertical; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; }
+.engram-page-textarea:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.engram-page-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.engram-page-btn-small { padding: 3px 9px; font-size: 12px; }
+.engram-page-btn-danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+.engram-page-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.engram-page-confirm { margin: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }
+.engram-page-confirm-text { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+.engram-page-error { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }
+.engram-page-banner-ok { border-color: var(--dsw-alias-state-success-primary); }
+.engram-page-item-meta { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.4; }
 @media (max-width: 620px) { .engram-page { padding: 16px 14px 28px; } .engram-page-card-id { margin-left: 0; } }
 `;
 
@@ -983,7 +1129,22 @@ window.__ModuleLoader__.load({
       const [refreshTick, setRefreshTick] = react.useState(0);
       const [loadingMore, setLoadingMore] = react.useState(false);
       const [moreError, setMoreError] = react.useState(null);
+      const [notice, setNotice] = react.useState(null);
+      const [createOpen, setCreateOpen] = react.useState(false);
+      const [createDraft, setCreateDraft] = react.useState({ content: '', kind: 'fact', target: '', importance: '3', tags: '' });
+      const [createSaving, setCreateSaving] = react.useState(false);
+      const [createError, setCreateError] = react.useState(null);
+      const [editId, setEditId] = react.useState(null);
+      const [editDraft, setEditDraft] = react.useState({ content: '', importance: '3', tags: '' });
+      const [editSaving, setEditSaving] = react.useState(false);
+      const [editError, setEditError] = react.useState(null);
+      const [confirming, setConfirming] = react.useState(null);
+      const [confirmReason, setConfirmReason] = react.useState('');
+      const [actionSaving, setActionSaving] = react.useState(false);
+      const [actionError, setActionError] = react.useState(null);
       const generation = react.useRef(0);
+      const actionRefs = react.useRef({});
+      const restoreFocusRef = react.useRef(null);
 
       const buildInput = offset => ({
         ...appliedQuery === '' ? {} : { query: appliedQuery },
@@ -1031,6 +1192,17 @@ window.__ModuleLoader__.load({
         const timer = setTimeout(() => setAppliedQuery(next), 250);
         return () => clearTimeout(timer);
       }, [queryDraft, appliedQuery]);
+
+      // Return keyboard focus to the row (or New button) that opened an
+      // editor or confirmation once that surface closes and the trigger
+      // remounts.
+      react.useEffect(() => {
+        const target = restoreFocusRef.current;
+        if (target === null || target === undefined) return;
+        restoreFocusRef.current = null;
+        const node = actionRefs.current[target];
+        if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus();
+      });
 
       const retry = () => setRefreshTick(value => value + 1);
 
@@ -1084,6 +1256,221 @@ window.__ModuleLoader__.load({
       const refreshLabel = loading === true && !hasData
         ? translate('panelLoading')
         : busy ? translate('panelRefreshing') : translate('panelRefresh');
+      const writable = hasData && data.writable !== false;
+      const allowGlobal = hasData ? data.allowGlobal !== false : false;
+      const mutationPending = createSaving === true || editSaving === true || actionSaving === true;
+      const partitions = hasData && Array.isArray(data.partitions) ? data.partitions : [];
+      const projectPartitions = partitions.filter(partition => partition !== null && typeof partition === 'object'
+        && partition.scope === 'project' && typeof partition.scopeId === 'string' && partition.scopeId !== '');
+      const createTargets = [
+        ...allowGlobal ? [{ value: 'global', label: translate('panelScopeGlobal') }] : [],
+        ...projectPartitions.map(partition => ({
+          value: `project:${partition.scopeId}`,
+          label: `${translate('panelScopeProject')} · ${partition.scopeId}`,
+        })),
+      ];
+      const effectiveCreateTarget = createTargets.some(target => target.value === createDraft.target)
+        ? createDraft.target
+        : createTargets.length > 0 ? createTargets[0].value : '';
+      const canCreate = writable && hasData && createTargets.length > 0;
+
+      const importanceOptions = () => [1, 2, 3, 4, 5].map(value =>
+        h('option', { key: String(value), value: String(value) }, String(value)));
+
+      const dismissNotice = () => setNotice(null);
+
+      const beginCreate = () => {
+        if (!writable || !canCreate || mutationPending) return;
+        if (createOpen) {
+          setCreateOpen(false);
+          setCreateError(null);
+          restoreFocusRef.current = '__new__';
+          return;
+        }
+        setCreateOpen(true);
+        setCreateError(null);
+        setEditId(null);
+        setConfirming(null);
+        setActionError(null);
+        setNotice(null);
+        const target = allowGlobal
+          ? 'global'
+          : projectPartitions.length > 0 ? `project:${projectPartitions[0].scopeId}` : '';
+        setCreateDraft({ content: '', kind: 'fact', target, importance: '3', tags: '' });
+      };
+
+      const cancelCreate = () => {
+        if (createSaving) return;
+        setCreateOpen(false);
+        setCreateError(null);
+        restoreFocusRef.current = '__new__';
+      };
+
+      const submitCreate = async event => {
+        if (event !== null && typeof event === 'object' && typeof event.preventDefault === 'function') event.preventDefault();
+        if (createSaving || !writable || mutationPending) return;
+        const content = createDraft.content.trim();
+        if (content === '') {
+          setCreateError(translate('panelContentRequired'));
+          return;
+        }
+        const target = createTargets.some(option => option.value === effectiveCreateTarget) ? effectiveCreateTarget : '';
+        if (target === '') {
+          setCreateError(translate('panelNoCreateTargets'));
+          return;
+        }
+        const payload = {
+          content,
+          kind: createDraft.kind,
+          importance: Number(createDraft.importance) || 3,
+          tags: parseTagText(createDraft.tags),
+          ...target === 'global' ? { scope: 'global' } : { scope: 'project', projectKey: target.slice('project:'.length) },
+        };
+        setCreateSaving(true);
+        setCreateError(null);
+        setNotice(null);
+        try {
+          const value = await callMemoryRpc(connection, 'create', payload);
+          const status = value !== null && typeof value === 'object' ? value.status : undefined;
+          const label = status === 'created'
+            ? translate('panelCreated')
+            : status === 'existing-metadata-differs' ? translate('panelMetadataDiffers') : translate('panelAlreadyStored');
+          const ref = value !== null && typeof value === 'object' && typeof value.id === 'string'
+            ? ` · ${value.id}@${String(value.rev ?? '')}` : '';
+          setNotice({ kind: status === 'existing-metadata-differs' ? 'error' : 'ok', text: `${label}${ref}` });
+          setCreateOpen(false);
+          setCreateDraft({ content: '', kind: 'fact', target: '', importance: '3', tags: '' });
+          restoreFocusRef.current = '__new__';
+          retry();
+        } catch (mutationError) {
+          setCreateError(actionErrorText(mutationError, translate));
+        } finally {
+          setCreateSaving(false);
+        }
+      };
+
+      const beginEdit = record => {
+        if (mutationPending) return;
+        setCreateOpen(false);
+        setCreateError(null);
+        setEditId(record.id);
+        setEditDraft({
+          content: typeof record.content === 'string' ? record.content : '',
+          importance: String(Number(record.importance) || 3),
+          tags: Array.isArray(record.tags) ? record.tags.join(', ') : '',
+        });
+        setEditError(null);
+        setConfirming(null);
+        setActionError(null);
+        setNotice(null);
+      };
+
+      const cancelEdit = record => {
+        if (editSaving) return;
+        setEditId(current => (current === record.id ? null : current));
+        setEditError(null);
+        restoreFocusRef.current = record.id;
+      };
+
+      const submitEdit = async (event, record) => {
+        if (event !== null && typeof event === 'object' && typeof event.preventDefault === 'function') event.preventDefault();
+        if (editSaving || mutationPending) return;
+        const content = editDraft.content.trim();
+        if (content === '') {
+          setEditError(translate('panelContentRequired'));
+          return;
+        }
+        setEditSaving(true);
+        setEditError(null);
+        setNotice(null);
+        try {
+          const value = await callMemoryRpc(connection, 'update', {
+            memoryId: record.id,
+            expectedRev: record.rev,
+            content,
+            importance: Number(editDraft.importance) || 3,
+            tags: parseTagText(editDraft.tags),
+          });
+          const id = value !== null && typeof value === 'object' && typeof value.id === 'string' ? value.id : record.id;
+          const rev = value !== null && typeof value === 'object' && value.rev !== undefined ? String(value.rev) : '';
+          setNotice({ kind: 'ok', text: `${translate('panelUpdated')} · ${id}@${rev}` });
+          setEditId(current => (current === record.id ? null : current));
+          restoreFocusRef.current = record.id;
+          retry();
+        } catch (mutationError) {
+          if (mutationError !== null && typeof mutationError === 'object' && mutationError.code === 'REV_CONFLICT') {
+            setEditId(current => (current === record.id ? null : current));
+            restoreFocusRef.current = record.id;
+            setNotice({ kind: 'error', text: translate('panelActionConflict') });
+            retry();
+          } else {
+            setEditError(actionErrorText(mutationError, translate));
+          }
+        } finally {
+          setEditSaving(false);
+        }
+      };
+
+      const beginConfirm = (record, mode) => {
+        if (mutationPending) return;
+        setCreateOpen(false);
+        setCreateError(null);
+        setConfirming({ id: record.id, mode });
+        setConfirmReason('');
+        setActionError(null);
+        setEditId(null);
+        setEditError(null);
+        setNotice(null);
+      };
+
+      const cancelConfirm = record => {
+        if (actionSaving) return;
+        setConfirming(current => (current !== null && current.id === record.id ? null : current));
+        setConfirmReason('');
+        setActionError(null);
+        restoreFocusRef.current = record.id;
+      };
+
+      const submitConfirm = async record => {
+        if (actionSaving || mutationPending || confirming === null || confirming.id !== record.id) return;
+        const mode = confirming.mode;
+        setActionSaving(true);
+        setActionError(null);
+        setNotice(null);
+        try {
+          const reason = confirmReason.trim();
+          const value = await callMemoryRpc(connection, 'forget', {
+            memoryId: record.id,
+            expectedRev: record.rev,
+            mode,
+            ...mode === 'invalidate' && reason !== '' ? { reason } : {},
+          });
+          setConfirming(current => (current !== null && current.id === record.id ? null : current));
+          setConfirmReason('');
+          restoreFocusRef.current = record.id;
+          if (value !== null && typeof value === 'object' && value.status === 'absent') {
+            setNotice({ kind: 'error', text: translate('panelGone') });
+          } else {
+            setNotice({
+              kind: 'ok',
+              text: `${translate(mode === 'invalidate' ? 'panelInvalidatedNotice' : 'panelDeleted')} · ${record.id}`,
+            });
+          }
+          retry();
+        } catch (mutationError) {
+          if (mutationError !== null && typeof mutationError === 'object' && mutationError.code === 'REV_CONFLICT') {
+            setConfirming(current => (current !== null && current.id === record.id ? null : current));
+            setConfirmReason('');
+            restoreFocusRef.current = record.id;
+            setNotice({ kind: 'error', text: translate('panelActionConflict') });
+            retry();
+          } else {
+            setActionError(actionErrorText(mutationError, translate));
+          }
+        } finally {
+          setActionSaving(false);
+        }
+      };
 
       const statCard = (label, value) => h('div', { className: 'engram-page-stat' },
         h('span', { className: 'engram-page-stat-label' }, label),
@@ -1152,11 +1539,96 @@ window.__ModuleLoader__.load({
           }),
           h('span', null, translate('panelIncludeInactive'))));
 
+      const createForm = createOpen && writable
+        ? h('form', { id: 'engram-new-form', className: 'engram-page-editor', onSubmit: event => { void submitCreate(event); } },
+            h('h3', { className: 'engram-page-editor-title' }, translate('panelNewTitle')),
+            h('div', { className: 'engram-page-field' },
+              h('label', { className: 'engram-page-field-label', htmlFor: 'engram-new-content' }, translate('panelContentLabel')),
+              h('textarea', {
+                id: 'engram-new-content',
+                className: 'engram-page-textarea',
+                value: createDraft.content,
+                rows: 3,
+                'aria-required': 'true',
+                autoFocus: true,
+                onChange: event => setCreateDraft(current => ({ ...current, content: event.target.value })),
+              })),
+            h('div', { className: 'engram-page-form-grid' },
+              h('div', { className: 'engram-page-field' },
+                h('label', { className: 'engram-page-field-label', htmlFor: 'engram-new-kind' }, translate('panelKindField')),
+                h('select', {
+                  id: 'engram-new-kind',
+                  className: 'engram-page-select',
+                  value: createDraft.kind,
+                  onChange: event => setCreateDraft(current => ({ ...current, kind: event.target.value })),
+                }, ...CREATABLE_KINDS.map(kind => option(kind, kindLabel(kind, translate))))),
+              h('div', { className: 'engram-page-field' },
+                h('label', { className: 'engram-page-field-label', htmlFor: 'engram-new-target' }, translate('panelScopeField')),
+                createTargets.length > 0
+                  ? h('select', {
+                      id: 'engram-new-target',
+                      className: 'engram-page-select',
+                      value: effectiveCreateTarget,
+                      onChange: event => setCreateDraft(current => ({ ...current, target: event.target.value })),
+                    }, ...createTargets.map(target => h('option', { key: target.value, value: target.value }, target.label)))
+                  : h('span', { className: 'engram-page-note' }, translate('panelNoCreateTargets'))),
+              h('div', { className: 'engram-page-field' },
+                h('label', { className: 'engram-page-field-label', htmlFor: 'engram-new-importance' }, translate('recordImportance')),
+                h('select', {
+                  id: 'engram-new-importance',
+                  className: 'engram-page-select',
+                  value: createDraft.importance,
+                  onChange: event => setCreateDraft(current => ({ ...current, importance: event.target.value })),
+                }, ...importanceOptions()))),
+            h('div', { className: 'engram-page-field' },
+              h('label', { className: 'engram-page-field-label', htmlFor: 'engram-new-tags' }, translate('panelTagsLabel')),
+              h('input', {
+                id: 'engram-new-tags',
+                className: 'engram-page-input',
+                type: 'text',
+                value: createDraft.tags,
+                placeholder: translate('panelTagsPlaceholder'),
+                onChange: event => setCreateDraft(current => ({ ...current, tags: event.target.value })),
+              })),
+            createError !== null ? h('p', { className: 'engram-page-error', role: 'alert' }, createError) : null,
+            h('div', { className: 'engram-page-editor-actions' },
+              h('button', {
+                type: 'submit',
+                className: 'engram-page-btn',
+                disabled: createSaving === true || effectiveCreateTarget === '',
+              }, createSaving === true ? translate('panelSaving') : translate('panelSave')),
+              h('button', {
+                type: 'button',
+                className: 'engram-page-btn',
+                disabled: createSaving === true,
+                onClick: cancelCreate,
+              }, translate('panelCancel'))))
+        : null;
+
+      const noticeBanner = notice !== null
+        ? h('div', {
+            className: notice.kind === 'error' ? 'engram-page-banner' : 'engram-page-banner engram-page-banner-ok',
+            role: notice.kind === 'error' ? 'alert' : 'status',
+            'aria-live': 'polite',
+          },
+            h('span', null, notice.text),
+            h('button', {
+              type: 'button',
+              className: 'engram-page-btn engram-page-btn-small',
+              onClick: dismissNotice,
+            }, translate('panelDismiss')))
+        : null;
+
       const renderRecord = (record, index) => {
         const status = record.status === 'invalidated' || record.status === 'expired' ? record.status : 'live';
         const statusName = status === 'invalidated' ? translate('statusInvalidated') : status === 'expired' ? translate('statusExpired') : translate('statusLive');
         const statusClass = status === 'invalidated' ? 'engram-page-chip engram-page-chip-error' : status === 'expired' ? 'engram-page-chip engram-page-chip-warn' : null;
         const tags = Array.isArray(record.tags) ? record.tags : [];
+        const editable = writable && status === 'live' && (record.scope !== 'global' || allowGlobal);
+        const editing = editable && editId === record.id;
+        const confirmingRecord = confirming !== null && typeof confirming === 'object' && confirming.id === record.id;
+        const globalLocked = writable && status === 'live' && record.scope === 'global' && !allowGlobal;
+        const editKey = `${String(record.id)}-${index}`;
         const foot = [
           ...tags.map(tag => h('span', { key: `tag-${String(tag)}`, className: 'engram-page-tag' }, `#${String(tag)}`)),
           h('span', { key: 'updated' }, `${translate('recordUpdated')} ${formatTimestamp(record.updatedAt)}`),
@@ -1167,15 +1639,135 @@ window.__ModuleLoader__.load({
         if (typeof record.invalidReason === 'string' && record.invalidReason !== '') {
           foot.push(h('span', { key: 'reason' }, `${translate('recordInvalidReason')} ${record.invalidReason}`));
         }
-        return h('article', { key: `${String(record.id)}-${String(record.rev)}-${index}`, className: 'engram-page-card' },
-          h('div', { className: 'engram-page-card-head' },
+        const head = h('div', { className: 'engram-page-card-head' },
             h('span', { className: 'engram-page-chip' }, kindLabel(record.kind, translate)),
             h('span', { className: 'engram-page-chip engram-page-chip-scope' }, scopeLabel(record.scope, translate)),
             statusClass === null ? null : h('span', { className: statusClass }, statusName),
             h('span', { className: 'engram-page-importance' }, `${translate('recordImportance')} ${Number(record.importance) || 0}`),
-            h('span', { className: 'engram-page-card-id' }, `${String(record.id)}@${String(record.rev)}`)),
-          h('p', { className: 'engram-page-card-content' }, typeof record.content === 'string' ? record.content : ''),
-          h('div', { className: 'engram-page-card-foot' }, ...foot));
+            h('span', { className: 'engram-page-card-id' }, `${String(record.id)}@${String(record.rev)}`));
+
+        const editForm = editing
+          ? h('form', { className: 'engram-page-editor', onSubmit: event => { void submitEdit(event, record); } },
+              h('h3', { className: 'engram-page-editor-title' }, translate('panelEditTitle')),
+              h('div', { className: 'engram-page-field' },
+                h('label', { className: 'engram-page-field-label', htmlFor: `engram-edit-content-${editKey}` }, translate('panelContentLabel')),
+                h('textarea', {
+                  id: `engram-edit-content-${editKey}`,
+                  className: 'engram-page-textarea',
+                  value: editDraft.content,
+                  rows: 3,
+                  'aria-required': 'true',
+                  autoFocus: true,
+                  onChange: event => setEditDraft(current => ({ ...current, content: event.target.value })),
+                })),
+              h('div', { className: 'engram-page-form-grid' },
+                h('div', { className: 'engram-page-field' },
+                  h('label', { className: 'engram-page-field-label', htmlFor: `engram-edit-importance-${editKey}` }, translate('recordImportance')),
+                  h('select', {
+                    id: `engram-edit-importance-${editKey}`,
+                    className: 'engram-page-select',
+                    value: editDraft.importance,
+                    onChange: event => setEditDraft(current => ({ ...current, importance: event.target.value })),
+                  }, ...importanceOptions()))),
+              h('div', { className: 'engram-page-field' },
+                h('label', { className: 'engram-page-field-label', htmlFor: `engram-edit-tags-${editKey}` }, translate('panelTagsLabel')),
+                h('input', {
+                  id: `engram-edit-tags-${editKey}`,
+                  className: 'engram-page-input',
+                  type: 'text',
+                  value: editDraft.tags,
+                  placeholder: translate('panelTagsPlaceholder'),
+                  onChange: event => setEditDraft(current => ({ ...current, tags: event.target.value })),
+                })),
+              editError !== null ? h('p', { className: 'engram-page-error', role: 'alert' }, editError) : null,
+              h('div', { className: 'engram-page-editor-actions' },
+                h('button', {
+                  type: 'submit',
+                  className: 'engram-page-btn',
+                  disabled: editSaving === true,
+                }, editSaving === true ? translate('panelSaving') : translate('panelSave')),
+                h('button', {
+                  type: 'button',
+                  className: 'engram-page-btn',
+                  disabled: editSaving === true,
+                  onClick: () => cancelEdit(record),
+                }, translate('panelCancel'))))
+          : null;
+
+        const confirmBlock = editable && !editing && confirmingRecord
+          ? h('form', {
+              className: 'engram-page-confirm',
+              'aria-label': translate(confirming.mode === 'invalidate' ? 'panelInvalidate' : 'panelDelete'),
+              onSubmit: event => {
+                if (event !== null && typeof event === 'object' && typeof event.preventDefault === 'function') event.preventDefault();
+                void submitConfirm(record);
+              },
+            },
+              h('span', { className: 'engram-page-confirm-text' },
+                confirming.mode === 'invalidate' ? translate('panelConfirmInvalidate') : translate('panelConfirmDelete')),
+              confirming.mode === 'invalidate'
+                ? h('input', {
+                    className: 'engram-page-input',
+                    type: 'text',
+                    value: confirmReason,
+                    placeholder: translate('panelReasonPlaceholder'),
+                    'aria-label': translate('panelReasonPlaceholder'),
+                    onChange: event => setConfirmReason(event.target.value),
+                  })
+                : null,
+              actionError !== null ? h('p', { className: 'engram-page-error', role: 'alert' }, actionError) : null,
+              h('div', { className: 'engram-page-editor-actions' },
+                h('button', {
+                  type: 'submit',
+                  className: confirming.mode === 'delete'
+                    ? 'engram-page-btn engram-page-btn-small engram-page-btn-danger'
+                    : 'engram-page-btn engram-page-btn-small',
+                  disabled: actionSaving === true,
+                  autoFocus: true,
+                }, actionSaving === true
+                  ? translate('panelWorking')
+                  : confirming.mode === 'invalidate' ? translate('panelConfirmInvalidateAction') : translate('panelConfirmDeleteAction')),
+                h('button', {
+                  type: 'button',
+                  className: 'engram-page-btn engram-page-btn-small',
+                  disabled: actionSaving === true,
+                  onClick: () => cancelConfirm(record),
+                }, translate('panelCancel'))))
+          : null;
+
+        const actions = editable && !editing && !confirmingRecord
+          ? h('div', { className: 'engram-page-card-actions' },
+              h('button', {
+                type: 'button',
+                className: 'engram-page-btn engram-page-btn-small',
+                'aria-label': `${translate('panelEdit')} ${String(record.id)}@${String(record.rev)}`,
+                ref: node => { if (node !== null && node !== undefined) actionRefs.current[record.id] = node; },
+                disabled: mutationPending,
+                onClick: () => beginEdit(record),
+              }, translate('panelEdit')),
+              h('button', {
+                type: 'button',
+                className: 'engram-page-btn engram-page-btn-small',
+                'aria-label': `${translate('panelInvalidate')} ${String(record.id)}@${String(record.rev)}`,
+                disabled: mutationPending,
+                onClick: () => beginConfirm(record, 'invalidate'),
+              }, translate('panelInvalidate')),
+              h('button', {
+                type: 'button',
+                className: 'engram-page-btn engram-page-btn-small engram-page-btn-danger',
+                'aria-label': `${translate('panelDelete')} ${String(record.id)}@${String(record.rev)}`,
+                disabled: mutationPending,
+                onClick: () => beginConfirm(record, 'delete'),
+              }, translate('panelDelete')))
+          : null;
+
+        return h('article', { key: `${String(record.id)}-${String(record.rev)}-${index}`, className: 'engram-page-card' },
+          head,
+          editing ? editForm : h('p', { className: 'engram-page-card-content' }, typeof record.content === 'string' ? record.content : ''),
+          editing ? null : h('div', { className: 'engram-page-card-foot' }, ...foot),
+          editing ? null : confirmBlock,
+          editing ? null : actions,
+          editing || !globalLocked ? null : h('p', { className: 'engram-page-note' }, translate('panelGlobalLocked')));
       };
 
       let content;
@@ -1225,9 +1817,27 @@ window.__ModuleLoader__.load({
           h('div', { className: 'engram-page-title-row' },
             h('span', { className: 'engram-page-logo', 'aria-hidden': 'true' }, h(MemoryGlyph, { size: 20 })),
             h('h2', { className: 'engram-page-title' }, translate('panelTitle'))),
-          h('p', { className: 'engram-page-intro' }, translate('panelIntro'))),
-        h('button', { type: 'button', className: 'engram-page-btn', disabled: busy, onClick: retry },
-          refreshLabel));
+          h('p', { className: 'engram-page-intro' }, translate('panelIntro')),
+          hasData
+            ? h('p', { className: 'engram-page-note' },
+                translate(!writable ? 'panelReadOnlyNote' : createTargets.length === 0 ? 'panelNoCreateTargets' : 'panelEditableNote'))
+            : null),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button',
+            className: 'engram-page-btn',
+            disabled: !canCreate || mutationPending,
+            'aria-expanded': createOpen === true,
+            'aria-controls': createOpen === true ? 'engram-new-form' : undefined,
+            ref: node => { if (node !== null && node !== undefined) actionRefs.current.__new__ = node; },
+            onClick: beginCreate,
+          }, translate('panelNew')),
+          h('button', {
+            type: 'button',
+            className: 'engram-page-btn',
+            disabled: busy || mutationPending,
+            onClick: retry,
+          }, refreshLabel)));
 
       return h('div', { className: 'engram-page' },
         h('style', null, PANEL_CSS),
@@ -1237,11 +1847,12 @@ window.__ModuleLoader__.load({
           stats,
           subStats,
           toolbar,
+          createForm,
+          noticeBanner,
           resultBar,
           errorBanner,
           content,
-          loadMoreRow,
-          h('p', { className: 'engram-page-note' }, translate('panelReadOnlyNote'))));
+          loadMoreRow));
     }
 
     var inject = ['slots', 'locale', 'configForms'];

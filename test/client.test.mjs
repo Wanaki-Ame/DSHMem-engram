@@ -378,6 +378,12 @@ test('the memory page renders stats and records, and explains an unreachable sto
     offset: 0,
     limit: 40,
     hasMore: false,
+    writable: true,
+    allowGlobal: true,
+    partitions: [
+      { scope: 'project', scopeId: 'c:\\repo', live: 1, total: 1 },
+      { scope: 'global', scopeId: 'global', live: 1, total: 1 },
+    ],
     items: [
       {
         id: 'm0k3x9q2ab', rev: 2, scope: 'project', kind: 'decision', importance: 4,
@@ -401,7 +407,23 @@ test('the memory page renders stats and records, and explains an unreachable sto
   assert.match(out, /recordInvalidReason/u)
   assert.match(out, /#test/u)
   assert.match(out, /panelOverview/u)
-  assert.match(out, /panelReadOnlyNote/u)
+  assert.match(out, /panelEditableNote/u)
+  assert.match(out, /panelNew/u)
+  for (const action of ['panelEdit', 'panelInvalidate', 'panelDelete']) {
+    assert.match(out, new RegExp(action, 'u'))
+  }
+  const countButtons = (tree, label) => {
+    let count = 0
+    walk(tree, node => {
+      if (node.type === 'button' && node.children.some(child => child === label)) count += 1
+    })
+    return count
+  }
+  const pageTree = main.component({ t: key => key, initialSnapshot: snapshot })
+  assert.equal(countButtons(pageTree, 'panelEdit'), 1, 'only the live record offers edit actions')
+  const readonlyTree = main.component({ t: key => key, initialSnapshot: { ...snapshot, writable: false } })
+  assert.match(textOfTree(readonlyTree), /panelReadOnlyNote/u)
+  assert.equal(countButtons(readonlyTree, 'panelEdit'), 0, 'read-only configuration hides record actions')
 
   const empty = textOfTree(main.component({
     t: key => key,
@@ -447,4 +469,256 @@ test('the memory page renders stats and records, and explains an unreachable sto
   assert.deepEqual(calls[0][2], { includeInvalidated: false, limit: 40, offset: 0 })
   settle({ ok: true, value: snapshot })
   await Promise.resolve()
+})
+
+/** Minimal stateful hooks runtime for driving the memory page in tests. */
+function createHookRuntime() {
+  const states = []
+  const refs = []
+  const effectStates = []
+  let cursor = 0
+  let pendingEffects = []
+  let dirty = false
+  const hooks = {
+    useState(initial) {
+      const index = cursor++
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial
+      return [states[index], next => {
+        const value = typeof next === 'function' ? next(states[index]) : next
+        if (!Object.is(value, states[index])) {
+          states[index] = value
+          dirty = true
+        }
+      }]
+    },
+    useRef(initial) {
+      const index = cursor++
+      if (!(index in refs)) refs[index] = { current: initial }
+      return refs[index]
+    },
+    useEffect(fn, deps) {
+      pendingEffects.push({ index: cursor++, fn, deps })
+    },
+  }
+
+  function runEffects() {
+    for (const { index, fn, deps } of pendingEffects) {
+      const previous = effectStates[index]
+      const unchanged = previous !== undefined && deps !== undefined && previous.deps !== undefined
+        && deps.length === previous.deps.length
+        && deps.every((value, position) => Object.is(value, previous.deps[position]))
+      if (unchanged) continue
+      if (previous !== undefined && typeof previous.cleanup === 'function') previous.cleanup()
+      const state = { deps, cleanup: undefined }
+      effectStates[index] = state
+      const cleanup = fn()
+      if (typeof cleanup === 'function') state.cleanup = cleanup
+    }
+  }
+
+  function render(component) {
+    let guard = 0
+    let tree
+    do {
+      dirty = false
+      cursor = 0
+      pendingEffects = []
+      tree = component()
+      runEffects()
+      guard += 1
+      if (guard > 20) throw new Error('stateful test render did not settle')
+    } while (dirty)
+    return tree
+  }
+
+  function unmount() {
+    for (const state of effectStates) {
+      if (state !== undefined && typeof state.cleanup === 'function') state.cleanup()
+    }
+  }
+
+  return { hooks, render, unmount }
+}
+
+/** Collect every mock element node without invoking function components. */
+function nodesOf(tree) {
+  const nodes = []
+  const visit = value => {
+    if (value === null || value === undefined || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    nodes.push(value)
+    visit(value.children)
+  }
+  visit(tree)
+  return nodes
+}
+
+function textOfNodes(tree) {
+  const texts = []
+  for (const node of nodesOf(tree)) {
+    for (const child of node.children ?? []) {
+      if (typeof child === 'string') texts.push(child)
+    }
+  }
+  return texts.join(' ')
+}
+
+function buttonByLabel(tree, label) {
+  return nodesOf(tree).find(node => node.type === 'button'
+    && Array.isArray(node.children) && node.children.some(child => child === label))
+}
+
+test('the memory page creates, edits, revokes, and deletes through the host RPC', async () => {
+  const descriptor = await loadDescriptor()
+  const runtime = createHookRuntime()
+  const exports = buildModule(descriptor, runtime.hooks)
+  const snapshot = {
+    generatedAt: '2026-12-17T12:00:00.000Z',
+    totals: { live: 1, invalidated: 0, expired: 0, partitions: 1 },
+    byScope: { session: 0, project: 1, global: 0 },
+    byKind: { fact: 0, decision: 1, preference: 0, lesson: 0, scratch: 0 },
+    matched: 1,
+    offset: 0,
+    limit: 40,
+    hasMore: false,
+    writable: true,
+    allowGlobal: true,
+    partitions: [
+      { scope: 'project', scopeId: 'c:\\repo', live: 1, total: 1 },
+      { scope: 'global', scopeId: 'global', live: 0, total: 0 },
+    ],
+    items: [
+      {
+        id: 'm0k3x9q2ab', rev: 2, scope: 'project', kind: 'decision', importance: 4,
+        tags: ['test'], content: '本仓库用 npm test 运行测试', source: 'agent-tool', status: 'live',
+        createdAt: '2026-12-17T10:00:00.000Z', updatedAt: '2026-12-17T10:00:00.000Z',
+      },
+    ],
+  }
+  const calls = []
+  const connection = {
+    rpc: {
+      async call(channel, endpoint, payload) {
+        calls.push({ channel, endpoint, payload })
+        if (endpoint === 'list') return { ok: true, value: snapshot }
+        if (endpoint === 'create') {
+          return { ok: true, value: { status: 'created', id: 'new0abc1234', rev: 1, scope: 'global', warnings: [] } }
+        }
+        if (endpoint === 'update') {
+          return {
+            ok: true,
+            value: { id: payload.memoryId, rev: payload.expectedRev + 1, scope: 'project', updatedAt: '2026-12-17T13:00:00.000Z' },
+          }
+        }
+        if (endpoint === 'forget') {
+          return { ok: true, value: { status: payload.mode === 'invalidate' ? 'invalidated' : 'deleted', id: payload.memoryId } }
+        }
+        return { ok: false, error: { code: 'NOT_FOUND', message: 'unknown endpoint', details: {} } }
+      },
+    },
+  }
+  const registered = []
+  const ctx = {
+    effect: run => { run() },
+    locale: { register: () => {}, bind: () => key => key },
+    configForms: {
+      get: () => ({ subscribe: () => () => {}, getSnapshot: () => ({ status: 'loading' }), mutate: async () => true }),
+      describe: () => ({ subscribe: () => () => {}, getSnapshot: () => ({ status: 'idle', view: undefined }) }),
+    },
+    get: name => (name === 'connection' ? connection : undefined),
+    slots: {
+      inject: (_name, run) => run(),
+      register: (options, component) => { registered.push({ ...options, component }); return () => {} },
+    },
+  }
+  exports.apply(ctx)
+  const main = registered.find(entry => entry.name === 'main')
+  const wrapper = main.component({ t: key => key })
+  const component = () => wrapper.type(wrapper.props)
+  const settle = async () => {
+    let tree
+    for (let round = 0; round < 4; round += 1) {
+      for (let index = 0; index < 10; index += 1) await Promise.resolve()
+      tree = runtime.render(component)
+    }
+    return tree
+  }
+
+  let tree = await settle()
+  assert.equal(calls[0].endpoint, 'list')
+  assert.match(textOfNodes(tree), /本仓库用 npm test 运行测试/u)
+
+  // Create: open form, fill fields, submit.
+  buttonByLabel(tree, 'panelNew').props.onClick()
+  tree = runtime.render(component)
+  assert.match(textOfNodes(tree), /panelNewTitle/u)
+  nodesOf(tree).find(node => node.type === 'textarea' && node.props.id === 'engram-new-content')
+    .props.onChange({ target: { value: '页面新建记忆' } })
+  nodesOf(tree).find(node => node.type === 'select' && node.props.id === 'engram-new-kind')
+    .props.onChange({ target: { value: 'decision' } })
+  nodesOf(tree).find(node => node.type === 'select' && node.props.id === 'engram-new-importance')
+    .props.onChange({ target: { value: '4' } })
+  nodesOf(tree).find(node => node.type === 'input' && node.props.id === 'engram-new-tags')
+    .props.onChange({ target: { value: 'new, page' } })
+  tree = runtime.render(component)
+  nodesOf(tree).find(node => node.type === 'form' && node.props.className === 'engram-page-editor')
+    .props.onSubmit({ preventDefault() {} })
+  tree = await settle()
+  assert.deepEqual(calls.find(call => call.endpoint === 'create').payload, {
+    content: '页面新建记忆', kind: 'decision', importance: 4, tags: ['new', 'page'], scope: 'global',
+  })
+  assert.match(textOfNodes(tree), /panelCreated/u)
+  assert.match(textOfNodes(tree), /new0abc1234@1/u)
+
+  // Edit: change content, importance, and tags with the revision read.
+  buttonByLabel(tree, 'panelEdit').props.onClick()
+  tree = runtime.render(component)
+  assert.match(textOfNodes(tree), /panelEditTitle/u)
+  nodesOf(tree).find(node => node.type === 'textarea' && String(node.props.id).startsWith('engram-edit-content-'))
+    .props.onChange({ target: { value: '页面更新记录' } })
+  nodesOf(tree).find(node => node.type === 'select' && String(node.props.id).startsWith('engram-edit-importance-'))
+    .props.onChange({ target: { value: '5' } })
+  nodesOf(tree).find(node => node.type === 'input' && String(node.props.id).startsWith('engram-edit-tags-'))
+    .props.onChange({ target: { value: 'a, b' } })
+  tree = runtime.render(component)
+  nodesOf(tree).find(node => node.type === 'form' && node.props.className === 'engram-page-editor')
+    .props.onSubmit({ preventDefault() {} })
+  tree = await settle()
+  assert.deepEqual(calls.find(call => call.endpoint === 'update').payload, {
+    memoryId: 'm0k3x9q2ab', expectedRev: 2, content: '页面更新记录', importance: 5, tags: ['a', 'b'],
+  })
+  assert.match(textOfNodes(tree), /panelUpdated/u)
+
+  // Revoke with an optional reason.
+  buttonByLabel(tree, 'panelInvalidate').props.onClick()
+  tree = runtime.render(component)
+  assert.match(textOfNodes(tree), /panelConfirmInvalidate/u)
+  nodesOf(tree).find(node => node.type === 'input' && node.props['aria-label'] === 'panelReasonPlaceholder')
+    .props.onChange({ target: { value: '测试作废' } })
+  tree = runtime.render(component)
+  const revokeForm = nodesOf(tree).find(node => node.type === 'form' && node.props['aria-label'] === 'panelInvalidate')
+  assert.ok(revokeForm, 'the revoke confirmation is a form so Enter in the reason field confirms')
+  revokeForm.props.onSubmit({ preventDefault() {} })
+  tree = await settle()
+  assert.deepEqual(calls.filter(call => call.endpoint === 'forget').at(-1).payload, {
+    memoryId: 'm0k3x9q2ab', expectedRev: 2, mode: 'invalidate', reason: '测试作废',
+  })
+  assert.match(textOfNodes(tree), /panelInvalidatedNotice/u)
+
+  // Delete permanently.
+  buttonByLabel(tree, 'panelDelete').props.onClick()
+  tree = runtime.render(component)
+  assert.match(textOfNodes(tree), /panelConfirmDelete/u)
+  const deleteForm = nodesOf(tree).find(node => node.type === 'form' && node.props['aria-label'] === 'panelDelete')
+  assert.ok(deleteForm)
+  deleteForm.props.onSubmit({ preventDefault() {} })
+  tree = await settle()
+  assert.deepEqual(calls.filter(call => call.endpoint === 'forget').at(-1).payload, {
+    memoryId: 'm0k3x9q2ab', expectedRev: 2, mode: 'delete',
+  })
+  assert.match(textOfNodes(tree), /panelDeleted/u)
+  runtime.unmount()
 })

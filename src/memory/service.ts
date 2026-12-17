@@ -190,6 +190,29 @@ export interface ForgetResult {
   readonly id?: string
 }
 
+/** Synthetic session id recorded for writes made from the owner memory page. */
+export const MEMORY_PAGE_ACTOR = 'engram-memory-page'
+
+/** Input for creating a record from the owner memory page. */
+export interface OwnerRememberInput {
+  readonly content: string
+  readonly kind: MemoryKind
+  /** Session scope is conversation-local and cannot be created from the page. */
+  readonly scope: 'global' | 'project'
+  /** Existing project partition key; required when scope is `project`. */
+  readonly projectKey?: string
+  readonly tags?: readonly string[]
+  readonly importance?: number
+  readonly ttlSeconds?: number
+  readonly signal?: AbortSignal
+}
+
+/** Owner-page update input; provenance fields are assigned by the service. */
+export type OwnerUpdateInput = Omit<UpdateInput, 'source' | 'sessionId'>
+
+/** Owner-page forget input; provenance fields are assigned by the service. */
+export type OwnerForgetInput = Omit<ForgetInput, 'source' | 'sessionId'>
+
 /** Input to {@link MemoryService.list}. */
 export interface ListInput {
   readonly scope?: MemoryScope
@@ -250,7 +273,15 @@ export interface MemoryInventoryQuery {
   readonly offset?: number
 }
 
-/** Counts and one page for the read-only memory viewer. */
+/** One loaded partition exposed as a creation target for project scope. */
+export interface MemoryInventoryPartition {
+  readonly scope: MemoryScope
+  readonly scopeId: string
+  readonly live: number
+  readonly total: number
+}
+
+/** Counts and one page for the owner memory viewer. */
 export interface MemoryInventory {
   readonly generatedAt: string
   readonly totals: {
@@ -261,6 +292,12 @@ export interface MemoryInventory {
   }
   readonly byScope: Readonly<Record<MemoryScope, number>>
   readonly byKind: Readonly<Record<MemoryKind, number>>
+  /** Whether the current configuration accepts writes. */
+  readonly writable: boolean
+  /** Whether global-scope writes are enabled by configuration. */
+  readonly allowGlobal: boolean
+  /** Every loaded partition and its live/total counts. */
+  readonly partitions: readonly MemoryInventoryPartition[]
   readonly matched: number
   readonly offset: number
   readonly limit: number
@@ -435,6 +472,65 @@ export class MemoryService {
         ],
       }
     })
+  }
+
+  /**
+   * Create one record from the owner memory page. The page is not a chat
+   * session, so it may only write global scope or an existing project
+   * partition; provenance is fixed to the page actor rather than a caller.
+   * The actual write runs through {@link remember}, sharing every validation,
+   * dedupe, capacity, and persistence rule with `memory_remember`.
+   * @param input - content, kind, target scope, and optional metadata.
+   * @returns the canonical remember result.
+   */
+  async rememberAsOwner(input: OwnerRememberInput): Promise<RememberResult> {
+    this.assertOpen()
+    throwIfAborted(input.signal)
+    this.assertWritable()
+    if (!MEMORY_KINDS.includes(input.kind)) {
+      throw new MemoryError('INVALID_INPUT', `unknown kind "${String(input.kind)}"`)
+    }
+    if (input.kind === 'scratch') {
+      throw new MemoryError('INVALID_INPUT', 'kind "scratch" must use scope "session"; save scratch notes from chat')
+    }
+    if (input.scope !== 'global' && input.scope !== 'project') {
+      throw new MemoryError('INVALID_INPUT', 'the owner memory page can create only global or project-scoped records')
+    }
+    let identity: MemoryIdentity = { sessionId: MEMORY_PAGE_ACTOR }
+    if (input.scope === 'project') {
+      const projectKey = typeof input.projectKey === 'string' ? input.projectKey : ''
+      if (projectKey === '') throw new MemoryError('INVALID_INPUT', 'project scope needs an existing projectKey')
+      if (!this.hasProjectPartition(projectKey)) {
+        throw new MemoryError('INVALID_INPUT', 'projectKey does not name an existing project partition; save a project memory from chat first')
+      }
+      identity = { sessionId: MEMORY_PAGE_ACTOR, projectKey }
+    }
+    return this.remember(identity, {
+      content: input.content,
+      kind: input.kind,
+      scope: input.scope,
+      source: 'user',
+      sessionId: MEMORY_PAGE_ACTOR,
+      ...input.tags === undefined ? {} : { tags: input.tags },
+      ...input.importance === undefined ? {} : { importance: input.importance },
+      ...input.ttlSeconds === undefined ? {} : { ttlSeconds: input.ttlSeconds },
+      ...input.signal === undefined ? {} : { signal: input.signal },
+    })
+  }
+
+  /** Whether any loaded record belongs to one project partition. */
+  private hasProjectPartition(scopeId: string): boolean {
+    for (const record of this.records.values()) {
+      if (record.scope === 'project' && record.scopeId === scopeId) return true
+    }
+    return false
+  }
+
+  /** Build the caller identity that can see one existing record's partition. */
+  private ownerIdentityFor(record: MemoryRecord): MemoryIdentity {
+    if (record.scope === 'project') return { sessionId: MEMORY_PAGE_ACTOR, projectKey: record.scopeId }
+    if (record.scope === 'session') return { sessionId: record.scopeId }
+    return { sessionId: MEMORY_PAGE_ACTOR }
   }
 
   /**
@@ -862,6 +958,26 @@ export class MemoryService {
   }
 
   /**
+   * Update or revoke one record from the owner memory page. The record's
+   * partition supplies a matching identity, then {@link update} performs the
+   * revision check, validation, persistence, and audit with `source: 'user'`.
+   * @param input - target id, expected revision, and changed fields.
+   * @returns the canonical update result.
+   */
+  async updateAsOwner(input: OwnerUpdateInput): Promise<UpdateResult> {
+    this.assertOpen()
+    const record = this.records.get(input.memoryId)
+    if (record === undefined) {
+      throw new MemoryError('NOT_FOUND', `no memory with id "${input.memoryId}"`)
+    }
+    return this.update(this.ownerIdentityFor(record), {
+      ...input,
+      source: 'user',
+      sessionId: MEMORY_PAGE_ACTOR,
+    })
+  }
+
+  /**
    * Delete or revoke one record.
    * @param identity - host-derived caller identity.
    * @param input - target id, expected revision, and mode.
@@ -920,6 +1036,26 @@ export class MemoryService {
         sessionId: input.sessionId,
       })
       return { status: 'deleted', id: record.id }
+    })
+  }
+
+  /**
+   * Delete or revoke one record from the owner memory page. Uses {@link
+   * forget} with the record's partition identity and `source: 'user'`; a
+   * missing id still reports `absent` exactly like the tool path.
+   * @param input - target id, expected revision, mode, and reason.
+   * @returns the canonical forget result.
+   */
+  async forgetAsOwner(input: OwnerForgetInput): Promise<ForgetResult> {
+    this.assertOpen()
+    const record = this.records.get(input.memoryId)
+    const identity = record === undefined
+      ? { sessionId: MEMORY_PAGE_ACTOR }
+      : this.ownerIdentityFor(record)
+    return this.forget(identity, {
+      ...input,
+      source: 'user',
+      sessionId: MEMORY_PAGE_ACTOR,
     })
   }
 
@@ -1026,7 +1162,8 @@ export class MemoryService {
   /**
    * Owner-facing read-only inventory across every loaded partition for the
    * Engram memory page. Unlike {@link list}, the page has no session identity,
-   * so it sees all scopes and reports live, invalidated, and expired counts.
+   * so it sees all scopes and reports live, invalidated, and expired counts,
+   * plus the partition targets and writability the page editor needs.
    * @param input - text, scope, kind, status, and page controls.
    * @returns aggregate counts plus one ordered page of matching records.
    */
@@ -1046,7 +1183,7 @@ export class MemoryService {
     const offset = Math.max(0, rawOffset)
     const includeInactive = input.includeInvalidated === true
     const totals = { live: 0, invalidated: 0, expired: 0, partitions: 0 }
-    const livePartitions = new Set<string>()
+    const partitionCounts = new Map<string, { scope: MemoryScope; scopeId: string; live: number; total: number }>()
     const byScope: Record<MemoryScope, number> = { session: 0, project: 0, global: 0 }
     const byKind: Record<MemoryKind, number> = { fact: 0, decision: 0, preference: 0, lesson: 0, scratch: 0 }
     const matching: Array<{ record: MemoryRecord; status: MemoryInventoryItem['status'] }> = []
@@ -1054,11 +1191,18 @@ export class MemoryService {
       const status: MemoryInventoryItem['status'] = isInvalidated(record)
         ? 'invalidated'
         : isExpired(record, nowMs) ? 'expired' : 'live'
+      const partitionKey = partitionOf(record.scope, record.scopeId)
+      let partition = partitionCounts.get(partitionKey)
+      if (partition === undefined) {
+        partition = { scope: record.scope, scopeId: record.scopeId, live: 0, total: 0 }
+        partitionCounts.set(partitionKey, partition)
+      }
+      partition.total += 1
       if (status === 'live') {
         totals.live += 1
         byScope[record.scope] += 1
         byKind[record.kind] += 1
-        livePartitions.add(partitionOf(record.scope, record.scopeId))
+        partition.live += 1
       } else if (status === 'invalidated') {
         totals.invalidated += 1
       } else {
@@ -1073,7 +1217,9 @@ export class MemoryService {
       }
       matching.push({ record, status })
     }
-    totals.partitions = livePartitions.size
+    const partitions = [...partitionCounts.values()]
+      .sort((left, right) => left.scope.localeCompare(right.scope) || left.scopeId.localeCompare(right.scopeId))
+    totals.partitions = partitions.filter(partition => partition.live > 0).length
     matching.sort((left, right) => Date.parse(right.record.updatedAt) - Date.parse(left.record.updatedAt)
       || left.record.id.localeCompare(right.record.id))
     const items = matching.slice(offset, offset + limit).map(({ record, status }): MemoryInventoryItem => ({
@@ -1097,6 +1243,9 @@ export class MemoryService {
       totals,
       byScope,
       byKind,
+      writable: !this.options.config.readOnly,
+      allowGlobal: this.options.config.allowGlobal,
+      partitions,
       matched: matching.length,
       offset,
       limit,
@@ -1445,8 +1594,6 @@ function throwAbort(signal: AbortSignal): never {
   if (reason instanceof Error) throw reason
   throw new DOMException('The memory operation was aborted', 'AbortError')
 }
-
-
 
 
 

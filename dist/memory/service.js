@@ -6,7 +6,7 @@
  * @module dshmem/memory/service
  */
 import { MemoryError, storeFailure } from './errors.js';
-import { MEMORY_SCOPES, clampCodePoints, cleanContent, compactRecord, createMemoryId, expiresAtFrom, fingerprintOf, isExpired, isLive, normalizeContent, normalizeTags, isInvalidated, } from './record.js';
+import { MEMORY_KINDS, MEMORY_SCOPES, clampCodePoints, cleanContent, compactRecord, createMemoryId, expiresAtFrom, fingerprintOf, foldText, isExpired, isLive, normalizeContent, normalizeTags, isInvalidated, } from './record.js';
 import { availabilityOf, partitionKeyOf, partitionOf, readTargets, sameTarget, scopeSpecificity, writeTarget, } from './scope.js';
 import { selectEvictions } from '../governance/capacity.js';
 import { renderMemoryLayers, MAX_INJECTED_CONTENT, MAX_RECALLED_CONTENT } from '../context/block.js';
@@ -767,6 +767,93 @@ export class MemoryService {
             builtIndexes: this.index.builtPartitions,
             channels: this.channels.map(channel => channel.name),
             hottest: [...this.heat.entries()].sort((left, right) => right[1] - left[1]).slice(0, 5),
+        };
+    }
+    /**
+     * Owner-facing read-only inventory across every loaded partition for the
+     * Engram memory page. Unlike {@link list}, the page has no session identity,
+     * so it sees all scopes and reports live, invalidated, and expired counts.
+     * @param input - text, scope, kind, status, and page controls.
+     * @returns aggregate counts plus one ordered page of matching records.
+     */
+    inventory(input = {}) {
+        this.assertOpen();
+        const nowMs = this.now();
+        if (input.scope !== undefined && !MEMORY_SCOPES.includes(input.scope)) {
+            throw new MemoryError('INVALID_INPUT', `unknown scope "${String(input.scope)}"`);
+        }
+        if (input.kind !== undefined && !MEMORY_KINDS.includes(input.kind)) {
+            throw new MemoryError('INVALID_INPUT', `unknown kind "${String(input.kind)}"`);
+        }
+        const needle = typeof input.query === 'string' ? foldText(input.query) : '';
+        const rawLimit = input.limit === undefined ? 40 : Number.isFinite(input.limit) ? Math.floor(input.limit) : 40;
+        const limit = Math.max(1, Math.min(MAX_PAGE_SIZE, rawLimit));
+        const rawOffset = input.offset === undefined ? 0 : Number.isFinite(input.offset) ? Math.floor(input.offset) : 0;
+        const offset = Math.max(0, rawOffset);
+        const includeInactive = input.includeInvalidated === true;
+        const totals = { live: 0, invalidated: 0, expired: 0, partitions: 0 };
+        const livePartitions = new Set();
+        const byScope = { session: 0, project: 0, global: 0 };
+        const byKind = { fact: 0, decision: 0, preference: 0, lesson: 0, scratch: 0 };
+        const matching = [];
+        for (const record of this.records.values()) {
+            const status = isInvalidated(record)
+                ? 'invalidated'
+                : isExpired(record, nowMs) ? 'expired' : 'live';
+            if (status === 'live') {
+                totals.live += 1;
+                byScope[record.scope] += 1;
+                byKind[record.kind] += 1;
+                livePartitions.add(partitionOf(record.scope, record.scopeId));
+            }
+            else if (status === 'invalidated') {
+                totals.invalidated += 1;
+            }
+            else {
+                totals.expired += 1;
+            }
+            if (input.scope !== undefined && record.scope !== input.scope)
+                continue;
+            if (input.kind !== undefined && record.kind !== input.kind)
+                continue;
+            if (!includeInactive && status !== 'live')
+                continue;
+            if (needle !== '') {
+                const haystack = `${foldText(record.content)} ${record.tags.map(tag => tag.toLowerCase()).join(' ')} ${record.id}`;
+                if (!haystack.includes(needle))
+                    continue;
+            }
+            matching.push({ record, status });
+        }
+        totals.partitions = livePartitions.size;
+        matching.sort((left, right) => Date.parse(right.record.updatedAt) - Date.parse(left.record.updatedAt)
+            || left.record.id.localeCompare(right.record.id));
+        const items = matching.slice(offset, offset + limit).map(({ record, status }) => ({
+            id: record.id,
+            rev: record.rev,
+            scope: record.scope,
+            kind: record.kind,
+            importance: record.importance,
+            tags: [...record.tags],
+            content: record.content,
+            source: record.source,
+            status,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+            ...record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt },
+            ...record.invalidatedAt === undefined ? {} : { invalidatedAt: record.invalidatedAt },
+            ...record.invalidReason === undefined ? {} : { invalidReason: record.invalidReason },
+        }));
+        return {
+            generatedAt: new Date(nowMs).toISOString(),
+            totals,
+            byScope,
+            byKind,
+            matched: matching.length,
+            offset,
+            limit,
+            hasMore: offset + items.length < matching.length,
+            items,
         };
     }
     assertWritable() {

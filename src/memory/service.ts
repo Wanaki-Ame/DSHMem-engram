@@ -8,6 +8,7 @@
 
 import { MemoryError, storeFailure } from './errors.js'
 import {
+  MEMORY_KINDS,
   MEMORY_SCOPES,
   clampCodePoints,
   cleanContent,
@@ -15,6 +16,7 @@ import {
   createMemoryId,
   expiresAtFrom,
   fingerprintOf,
+  foldText,
   isExpired,
   isLive,
   normalizeContent,
@@ -218,6 +220,52 @@ export interface ListResult {
   readonly items: readonly ListItem[]
   readonly total: number
   readonly nextCursor?: string
+}
+
+/** One record entry in the owner-facing memory browser. */
+export interface MemoryInventoryItem {
+  readonly id: string
+  readonly rev: number
+  readonly scope: MemoryScope
+  readonly kind: MemoryKind
+  readonly importance: number
+  readonly tags: readonly string[]
+  readonly content: string
+  readonly source: MemorySource
+  readonly status: 'live' | 'invalidated' | 'expired'
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly expiresAt?: string
+  readonly invalidatedAt?: string
+  readonly invalidReason?: string
+}
+
+/** Query accepted by {@link MemoryService.inventory}. */
+export interface MemoryInventoryQuery {
+  readonly query?: string
+  readonly scope?: MemoryScope
+  readonly kind?: MemoryKind
+  readonly includeInvalidated?: boolean
+  readonly limit?: number
+  readonly offset?: number
+}
+
+/** Counts and one page for the read-only memory viewer. */
+export interface MemoryInventory {
+  readonly generatedAt: string
+  readonly totals: {
+    readonly live: number
+    readonly invalidated: number
+    readonly expired: number
+    readonly partitions: number
+  }
+  readonly byScope: Readonly<Record<MemoryScope, number>>
+  readonly byKind: Readonly<Record<MemoryKind, number>>
+  readonly matched: number
+  readonly offset: number
+  readonly limit: number
+  readonly hasMore: boolean
+  readonly items: readonly MemoryInventoryItem[]
 }
 
 /** Construction options for {@link MemoryService}. */
@@ -975,6 +1023,88 @@ export class MemoryService {
     }
   }
 
+  /**
+   * Owner-facing read-only inventory across every loaded partition for the
+   * Engram memory page. Unlike {@link list}, the page has no session identity,
+   * so it sees all scopes and reports live, invalidated, and expired counts.
+   * @param input - text, scope, kind, status, and page controls.
+   * @returns aggregate counts plus one ordered page of matching records.
+   */
+  inventory(input: MemoryInventoryQuery = {}): MemoryInventory {
+    this.assertOpen()
+    const nowMs = this.now()
+    if (input.scope !== undefined && !MEMORY_SCOPES.includes(input.scope)) {
+      throw new MemoryError('INVALID_INPUT', `unknown scope "${String(input.scope)}"`)
+    }
+    if (input.kind !== undefined && !MEMORY_KINDS.includes(input.kind)) {
+      throw new MemoryError('INVALID_INPUT', `unknown kind "${String(input.kind)}"`)
+    }
+    const needle = typeof input.query === 'string' ? foldText(input.query) : ''
+    const rawLimit = input.limit === undefined ? 40 : Number.isFinite(input.limit) ? Math.floor(input.limit) : 40
+    const limit = Math.max(1, Math.min(MAX_PAGE_SIZE, rawLimit))
+    const rawOffset = input.offset === undefined ? 0 : Number.isFinite(input.offset) ? Math.floor(input.offset) : 0
+    const offset = Math.max(0, rawOffset)
+    const includeInactive = input.includeInvalidated === true
+    const totals = { live: 0, invalidated: 0, expired: 0, partitions: 0 }
+    const livePartitions = new Set<string>()
+    const byScope: Record<MemoryScope, number> = { session: 0, project: 0, global: 0 }
+    const byKind: Record<MemoryKind, number> = { fact: 0, decision: 0, preference: 0, lesson: 0, scratch: 0 }
+    const matching: Array<{ record: MemoryRecord; status: MemoryInventoryItem['status'] }> = []
+    for (const record of this.records.values()) {
+      const status: MemoryInventoryItem['status'] = isInvalidated(record)
+        ? 'invalidated'
+        : isExpired(record, nowMs) ? 'expired' : 'live'
+      if (status === 'live') {
+        totals.live += 1
+        byScope[record.scope] += 1
+        byKind[record.kind] += 1
+        livePartitions.add(partitionOf(record.scope, record.scopeId))
+      } else if (status === 'invalidated') {
+        totals.invalidated += 1
+      } else {
+        totals.expired += 1
+      }
+      if (input.scope !== undefined && record.scope !== input.scope) continue
+      if (input.kind !== undefined && record.kind !== input.kind) continue
+      if (!includeInactive && status !== 'live') continue
+      if (needle !== '') {
+        const haystack = `${foldText(record.content)} ${record.tags.map(tag => tag.toLowerCase()).join(' ')} ${record.id}`
+        if (!haystack.includes(needle)) continue
+      }
+      matching.push({ record, status })
+    }
+    totals.partitions = livePartitions.size
+    matching.sort((left, right) => Date.parse(right.record.updatedAt) - Date.parse(left.record.updatedAt)
+      || left.record.id.localeCompare(right.record.id))
+    const items = matching.slice(offset, offset + limit).map(({ record, status }): MemoryInventoryItem => ({
+      id: record.id,
+      rev: record.rev,
+      scope: record.scope,
+      kind: record.kind,
+      importance: record.importance,
+      tags: [...record.tags],
+      content: record.content,
+      source: record.source,
+      status,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      ...record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt },
+      ...record.invalidatedAt === undefined ? {} : { invalidatedAt: record.invalidatedAt },
+      ...record.invalidReason === undefined ? {} : { invalidReason: record.invalidReason },
+    }))
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      totals,
+      byScope,
+      byKind,
+      matched: matching.length,
+      offset,
+      limit,
+      hasMore: offset + items.length < matching.length,
+      items,
+    }
+  }
+
   private assertWritable(): void {
     if (this.options.config.readOnly) {
       throw new MemoryError('READ_ONLY', 'DSHMem is in read-only mode; memory_recall and memory_list still work')
@@ -1315,7 +1445,6 @@ function throwAbort(signal: AbortSignal): never {
   if (reason instanceof Error) throw reason
   throw new DOMException('The memory operation was aborted', 'AbortError')
 }
-
 
 
 

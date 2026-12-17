@@ -17,6 +17,7 @@ test('the package manifest exposes the bundle, client, locale, and icon exports'
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
+  assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-connection'])
   assert.equal(pkg.exports['.'], './dist/index.js')
   assert.equal(pkg.exports['./client'], './client/client.js')
   assert.equal(pkg.exports['./package.json'], './package.json')

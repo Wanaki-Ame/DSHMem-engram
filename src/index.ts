@@ -14,6 +14,7 @@ import { MemoryService } from './memory/service.js'
 import { openRecordStore } from './storage/open-store.js'
 import { IdentityResolver } from './host/identity.js'
 import { MemoryRuntime } from './host/runtime.js'
+import { registerMemoryRpc } from './host/rpc.js'
 import { ProviderLoader } from './providers/loader.js'
 import { OpenAIEmbeddingProvider, resolveApiKey } from './providers/embedding.js'
 import { VectorChannel } from './providers/vector-channel.js'
@@ -144,6 +145,7 @@ export async function apply(ctx: HostContext, raw: DshMemConfig | undefined): Pr
   })
   runtime.registerTools()
   runtime.installHooks()
+  registerMemoryRpc(ctx, service)
   ctx.effect(() => () => runtime.dispose())
 
   ctx.logger.info(
@@ -174,5 +176,4 @@ function isDistillProvider(value: unknown): value is DistillProvider {
   const candidate = value as { id?: unknown; extract?: unknown }
   return typeof candidate.id === 'string' && candidate.id !== '' && typeof candidate.extract === 'function'
 }
-
 

@@ -21,7 +21,7 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 - **可审计的上下文视图**：每次召回 / 注入产生不可变 `view`（预算、层、丢弃、stub、诊断码、稳定 `view.id`）。
 - **预算 v2**：对最终渲染串重新计数；分档渲染（整条放不下降级为一行摘要）、截断披露、首条预算比例、分层稳定预算与 token 校准。
 - **可选增强**：OpenAI 兼容向量通道（RRF 融合）与 LLM 蒸馏，均按需加载、可降级、默认关闭。
-- **客户端体验**：插件页配置卡、注入消息 `source.view`、对话回合尾部一行“记忆视图”摘要。
+- **客户端体验**：插件页配置卡、注入消息 `source.view`、对话回合尾部可展开的“本回合记忆”卡片，以及侧栏“Engram 记忆”只读浏览页（统计、检索、过滤与分页）。
 
 ## 版本与兼容性
 
@@ -209,15 +209,18 @@ memory_recall    query="怎么运行测试"
 
 正文中的换行与控制字符会被压成空格，记录无法伪造新的来源行。
 
-### 对话内摘要
+### 客户端可视化
 
-浏览器半边注册了 `conversation.chat.turnTail`（id `dshmem-turn-view`，order 90）。在 DSH 0.3.0 中它通过标准 prop `useChat` 从当前 Turn 的 Chat `context` 节点读取 `source.view`（Turn 索引未加载时回退扫描 `snapshot.legacy.nodes`；旧版 props 形态继续兼容），渲染一行：
+浏览器半边提供两处记忆可视化，样式使用 DSH 主题 token、可见文字走客户端 locale 服务：
 
-```text
-记忆视图 · 3 条 · 233/512 tokens · 诊断: budget-stubbed
-```
+1. **本回合记忆卡片**（`conversation.chat.turnTail`，id `dshmem-turn-view`，order 90）。在 DSH 0.3.0 中通过标准 prop `useChat` 从当前 Turn 的 Chat `context` 节点读取 `source.view` 与注入正文（Turn 索引未加载时回退扫描 `snapshot.legacy.nodes`；旧版 props 形态继续兼容）。默认一行：
 
-没有降级时省略诊断段；拿不到数据时组件返回 `null`，不会在对话里留下空行。旧版 shell 没有该槽位时注册被安全跳过，配置卡不受影响。组件只读展示、不发请求。
+   ```text
+   Engram 本回合记忆 · 3 条 · 233/512 tokens · 诊断: budget-stubbed
+   ```
+
+   点击整行展开详情：预算占用条、视图 id、估算器、各层计数、所有诊断码的中英说明，以及从注入块正文解析出的 `[scope · kind · id@rev]` 记录列表；没有可解析正文时给出说明。没有降级时省略诊断段；拿不到数据时组件返回 `null`，不会在对话里留下空行；展开按钮带 `aria-expanded`，键盘可操作。旧版 shell 没有该槽位时注册被安全跳过，配置卡不受影响。卡片只渲染客户端已收到的视图，不发请求。
+2. **Engram 记忆页**（`sidebar.panellist` id `engram`，order 35；`main` key `engram`）。页面顶部的总览卡片显示全部有效记忆总数与作用域分布（会话 / 项目 / 全局，不随下方筛选变化），并报告已作废、已过期与活跃分区数；工具条支持按内容、标签或 ID 检索（输入后短暂防抖自动应用，也可点“检索”立即应用），按作用域、类型与“含已作废/过期”过滤；记录按更新时间倒序分页加载，显示类型、作用域、重要度、`id@rev`、正文、标签、更新时间及作废/过期状态；没有记忆与筛选无结果分别给出空状态，前者提示写入方式，后者提供清除条件按钮。数据由 Host 的 `MemoryService.inventory` 聚合，通过认证后的 Connection 只读通道 `ctx.connection.rpc.call('/dsh-engram-memory', 'list', ...)` 读取；通道只实现 `list`，不提供写入端点。浏览器半边通过 `ctx.get('connection')` 可选读取连接，连接不可用时页面给出可重试的提示；清单的 `dsh.client.inject` 声明 `@deepseek-ai/dsh-client-connection` 以固定客户端模块加载顺序。
 
 ## 标定与评测
 
@@ -484,7 +487,7 @@ export default {
 ```powershell
 npm run typecheck    # 类型检查（tsc --noEmit）
 npm run build        # 输出 dist/（noEmitOnError，失败不写半成品）
-npm test             # 构建 + 129 个核心测试 + 26 个宿主测试（有 DSH 环境时运行）
+npm test             # 构建 + 134 个核心测试 + 26 个宿主测试（有 DSH 环境时运行）
 npm run verify       # 类型检查 + 核心测试（不需要本机安装 DSH）
 npm run test:unit    # 只跑核心测试（普通 node）
 npm run test:host    # 只跑宿主测试（缺少 DSH 环境时跳过）
@@ -502,9 +505,9 @@ npm run check:embedding      # 向量端点连通性检查
 
 ### 测试
 
-- **129 项核心测试**（`test/*.test.mjs`）：配置归一化、显式记忆指令解析、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
+- **134 项核心测试**（`test/*.test.mjs`）：配置归一化、显式记忆指令解析、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与只读 RPC（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
 - **26 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证显式记忆指令（含与自动召回并行），`continuity.test.mjs` 验证任务检查点、恢复和反馈；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
-- **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（`dsh-engram` / `dsh-engram#dshmem`）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退。
+- **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（配置槽位、turn-tail、侧栏 `engram` 图标与 `main` 页面）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退、展开后的诊断与注入记录解析，以及记忆页统计与记录渲染。
 
 ### 打包与发布
 

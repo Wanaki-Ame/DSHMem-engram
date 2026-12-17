@@ -28,28 +28,28 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 ### 0.4.0 更新摘要
 
 - 适配 **DSH 0.3.0**（含 0.3.0-rc.2）：宿主测试改用根工具注册表 `dsh-tool-registry-native`，补齐 `session-data-persisted` + `session-projection` 依赖链；新增 `evaluatePluginCompatibility` 宿主测试校验 `engines.dsh`。
-- 客户端模块 id 改为包名 `dsh-engram`；配置槽位覆盖 `dsh-engram` / `dsh-engram#dshmem` 并保留旧别名 `dshmem` / `dshmem#dshmem`；卡片优先读取 0.3.0 槽位传入的 `ConfigPageForm`。
+- 客户端模块 id 与包名一致（`dsh-engram`）；配置槽位覆盖 `dsh-engram` / `dsh-engram#dshmem`；卡片优先读取 0.3.0 槽位传入的 `ConfigPageForm`。
 - 回合尾部视图改用 0.3.0 的 `useChat` 标准 prop，从当前 Turn 的 Chat `context` 节点读取记忆视图。
 - `engines.dsh` 扩为 `>=0.2.2-rc.2 <0.4.0-0`；宿主 peer 依赖设为 optional，干净安装只剩 `zod`、`typescript`、`@types/node`。
 - 新增 `scripts/package.mjs`、CI 与 Release workflow；仓库纳入构建产物 `dist/`，从 GitHub 仓库安装无需再构建。
 
 完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 稳定标识
+### 标识
 
-改名（DSHMem → Engram）和 0.4.0 适配都不会改动内部标识与已有数据：
+插件使用的标识如下（升级时保持不变）：
 
 | 项 | 值 |
 |---|---|
-| 包名 / bundle 名 | `dsh-engram`（旧 `dshmem`） |
+| 包名 / bundle 名 | `dsh-engram` |
 | 插件行 id / profile 覆盖 id | `dshmem` |
 | 工具名 | `memory_remember`、`memory_recall`、`memory_update`、`memory_forget`、`memory_list` |
 | 存储域 / 设置命名空间 | `dshmem` |
 | 数据目录 | `~/.dsh/dshmem`（Markdown / JSON 后端与回退）；存储域在 `~/.dsh/storages/dshmem/` |
 
-### 升级路径
+### 升级
 
-- **从旧 DSHMem / `dshmem` 安装升级**：移除旧的插件条目（如果 profile 依赖键仍是 `dshmem`），再按下方“安装”以 `dsh-engram` 重新安装。profile 的 `cordis.patch.yml` 中按 `id: dshmem` 写的配置覆盖继续生效；数据、设置命名空间和工具名不变。客户端在过渡期同时注册新旧槽位键。
+- **从较早版本升级**：如果 profile 中还没有 `dsh-engram` 依赖，移除旧插件条目后按“安装”重新添加即可；`cordis.patch.yml` 中按 `id: dshmem` 写的配置覆盖继续生效，数据、设置与工具名不变。
 - **DSH 升级到 0.3.0**：`engines.dsh` 已覆盖 `0.3.x`（`includePrerelease` 匹配，包含 `0.3.0-rc.2`）。DSH 0.3.0 的 CLI / 源码运行要求 Node `^24.22.3 || >=26.13.1`（桌面版内置 Node 24.22.3）；本插件自身 `engines.node` 为 `>=22.19.0`，但开发与测试建议使用 Node 24。
 - **0.2.x 兼容**：`engines.dsh` 仍允许 `0.2.2-rc.2` 起的 0.2.x；客户端保留了旧版 props 回退。本轮实机验证基于 DSH 0.3.0-rc.2，0.2.x 未在本轮重新做实机会话回归。
 
@@ -493,7 +493,7 @@ npm run check:embedding      # 向量端点连通性检查
 
 - **125 项核心测试**（`test/*.test.mjs`）：配置归一化、检索与打分、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
 - **20 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用五个工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
-- **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（`dsh-engram` / `dsh-engram#dshmem` 及旧别名）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退。
+- **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（`dsh-engram` / `dsh-engram#dshmem`）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退。
 
 ### 打包与发布
 

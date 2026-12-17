@@ -1,66 +1,123 @@
 # Engram（dsh-engram）
 
-**DSH长期记忆插件**，面向 DeepSeek Harness（宿主联调版本 `0.3.0-rc.2`，兼容 `0.2.2-rc.2` 及以上至 `0.3.x`）。Engram 是"记忆痕迹"——每一次注入都是一次可回放的编译结果，而不是一段随手拼起来的检索文本。
+[![CI](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml/badge.svg)](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml)
 
-默认零外部服务：一份本地记录、一个 n-gram 倒排索引、一个**带视图信封的 token 预算块**。向量召回与 LLM 蒸馏是可选 provider，默认关闭，不可用时自动退回词法路径，不影响主推理链路。
+DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作一次可回放、可审计的“编译结果”：在 token 预算内选出记忆、渲染成块，并把预算、分层、丢弃、降级诊断和稳定视图 id 一起交给宿主与界面。
 
-## 版本
+- 当前版本：**0.4.0**，变更见 [CHANGELOG.md](CHANGELOG.md)
+- 联调 / 验证宿主：**DSH 0.3.0-rc.2**；`engines.dsh`：`>=0.2.2-rc.2 <0.4.0-0`
+- 仓库：<https://github.com/Wanaki-Ame/DSHMem-engram>
+- 发布包：<https://github.com/Wanaki-Ame/DSHMem-engram/releases>
+- 许可：MIT（见 [LICENSE](LICENSE)）
 
-当前版本 **0.4.0**，变更见 [CHANGELOG.md](CHANGELOG.md)。
+默认零外部服务：本地记录 + n-gram 倒排索引 + 带视图信封的 token 预算块。向量召回与 LLM 蒸馏是可选 provider，默认关闭；不可用时自动退回词法路径，不影响主推理链路。
 
-> **0.4.0 适配说明（DSH 0.3.0 / 0.3.0-rc.2）**：客户端模块 id 改为包名 `dsh-engram`，配置卡槽位键覆盖 `dsh-engram` 与旧别名 `dshmem`，回合视图改用 0.3.0 的 `useChat` 标准 prop 读取当前 Turn 的注入节点；`engines.dsh` 扩为 `>=0.2.2-rc.2 <0.4.0-0`。内部插件行 id 仍为 `dshmem`，数据目录 `~/.dsh/dshmem`、设置命名空间和工具名 `memory_*` 不变。
+## 特性一览
 
-> **改名说明（0.2.0 → 0.3.0）**：产品名从 DSHMem 改为 **Engram**，包名 `dshmem` → `dsh-engram`。内部标识全部保持不变：插件行 id 仍是 `dshmem`（profile 补丁里的 `id: dshmem` 不用改），工具名仍是 `memory_*`，存储域仍是 `dshmem`，数据目录 `~/.dsh/dshmem` 不变。升级时只需把补丁里的 `name: dshmem` 改成 `name: dsh-engram`。
->
-> 0.3.0 的主题是**上下文视图（view）**：每次召回/注入都会返回一个不可变的 `view` 信封（预算、层、丢弃数、诊断、id 摘要），预算引擎支持分档渲染、截断披露与校准。
+- **五个记忆工具**：`memory_remember` / `memory_recall` / `memory_update` / `memory_forget` / `memory_list`，带稳定错误码与乐观版本检查。
+- **三级作用域**：`session` → `project` → `global`，召回与按 id 操作使用同一套可见性检查。
+- **自动召回**：每次新的真实用户输入前注入一次，按消息 id 去重；工具循环、重试、被拒步骤不会重复或吞掉召回。
+- **可审计的上下文视图**：每次召回 / 注入产生不可变 `view`（预算、层、丢弃、stub、诊断码、稳定 `view.id`）。
+- **预算 v2**：对最终渲染串重新计数；分档渲染（整条放不下降级为一行摘要）、截断披露、首条预算比例、分层稳定预算与 token 校准。
+- **可选增强**：OpenAI 兼容向量通道（RRF 融合）与 LLM 蒸馏，均按需加载、可降级、默认关闭。
+- **客户端体验**：插件页配置卡、注入消息 `source.view`、对话回合尾部一行“记忆视图”摘要。
+- **工程化**：125 项核心测试 + 20 项宿主测试；GitHub Actions CI / Release；`npm run package` 一键生成用户端离线包。
 
-评测脚本都在 `scripts/`，数据与用例在 `test/`：自造语料 16 题上词法 13/16、词法 + 向量 14/16；LongMemEval 与 MemoryAgentBench 的检索评测结果见 CHANGELOG。
-## 快速开始
+## 版本与兼容性
 
-### 从 GitHub 安装（推荐）
+### 0.4.0 更新摘要
 
-1. 打开 DSH 的「插件 → 添加插件」，填入仓库地址 `https://github.com/Wanaki-Ame/DSHMem-engram`（或 `github:Wanaki-Ame/DSHMem-engram`）。
-2. 安装完成后确认 bundle `dsh-engram` 与其行 `dshmem` 已启用。
-3. 不需要在用户机器上构建：仓库内已包含构建好的 `dist/` 与 `client/`。新建会话后即可使用 `memory_remember` / `memory_recall`。
+- 适配 **DSH 0.3.0**（含 0.3.0-rc.2）：宿主测试改用根工具注册表 `dsh-tool-registry-native`，补齐 `session-data-persisted` + `session-projection` 依赖链；新增 `evaluatePluginCompatibility` 宿主测试校验 `engines.dsh`。
+- 客户端模块 id 改为包名 `dsh-engram`；配置槽位覆盖 `dsh-engram` / `dsh-engram#dshmem` 并保留旧别名 `dshmem` / `dshmem#dshmem`；卡片优先读取 0.3.0 槽位传入的 `ConfigPageForm`。
+- 回合尾部视图改用 0.3.0 的 `useChat` 标准 prop，从当前 Turn 的 Chat `context` 节点读取记忆视图。
+- `engines.dsh` 扩为 `>=0.2.2-rc.2 <0.4.0-0`；宿主 peer 依赖设为 optional，干净安装只剩 `zod`、`typescript`、`@types/node`。
+- 新增 `scripts/package.mjs`、CI 与 Release workflow；仓库纳入构建产物 `dist/`，从 GitHub 仓库安装无需再构建。
 
-### 离线包安装（GitHub Release 资产）
+完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-在仓库的 Releases 页面下载当前版本（`v0.4.0`）：
+### 稳定标识
 
-- `dsh-engram-0.4.0.zip`：解压得到 `dsh-engram-0.4.0/` 目录，在「添加插件 → 本地目录」选择该目录；
-- `dsh-engram-0.4.0.tgz`：作为安装 spec 填入（或填本地绝对路径）；
-- `SHA256SUMS.txt`：校验下载（`Get-FileHash <文件> -Algorithm SHA256`，Linux/macOS 用 `sha256sum -c`）。
+改名（DSHMem → Engram）和 0.4.0 适配都不会改动内部标识与已有数据：
 
-### 从源码安装 / 开发
+| 项 | 值 |
+|---|---|
+| 包名 / bundle 名 | `dsh-engram`（旧 `dshmem`） |
+| 插件行 id / profile 覆盖 id | `dshmem` |
+| 工具名 | `memory_remember`、`memory_recall`、`memory_update`、`memory_forget`、`memory_list` |
+| 存储域 / 设置命名空间 | `dshmem` |
+| 数据目录 | `~/.dsh/dshmem`（Markdown / JSON 后端与回退）；存储域在 `~/.dsh/storages/dshmem/` |
+
+### 升级路径
+
+- **从旧 DSHMem / `dshmem` 安装升级**：移除旧的插件条目（如果 profile 依赖键仍是 `dshmem`），再按下方“安装”以 `dsh-engram` 重新安装。profile 的 `cordis.patch.yml` 中按 `id: dshmem` 写的配置覆盖继续生效；数据、设置命名空间和工具名不变。客户端在过渡期同时注册新旧槽位键。
+- **DSH 升级到 0.3.0**：`engines.dsh` 已覆盖 `0.3.x`（`includePrerelease` 匹配，包含 `0.3.0-rc.2`）。DSH 0.3.0 的 CLI / 源码运行要求 Node `^24.22.3 || >=26.13.1`（桌面版内置 Node 24.22.3）；本插件自身 `engines.node` 为 `>=22.19.0`，但开发与测试建议使用 Node 24。
+- **0.2.x 兼容**：`engines.dsh` 仍允许 `0.2.2-rc.2` 起的 0.2.x；客户端保留了旧版 props 回退。本轮实机验证基于 DSH 0.3.0-rc.2，0.2.x 未在本轮重新做实机会话回归。
+
+### 环境要求
+
+- DSH `>=0.2.2-rc.2 <0.4.0`（验证基线 `0.3.0-rc.2`）。
+- Node `>=22.19.0`；运行 DSH 0.3.0 CLI 需要 Node `^24.22.3 || >=26.13.1`。
+- 运行本仓库脚本时只在项目内安装依赖（`npm install`），不写全局。
+
+## 安装
+
+### 方式一：从 GitHub 仓库安装（推荐）
+
+1. 打开 DSH 的「插件 → 添加插件」。
+2. 填入仓库地址 `https://github.com/Wanaki-Ame/DSHMem-engram`（或 `github:Wanaki-Ame/DSHMem-engram`）。
+3. 安装完成后确认 bundle `dsh-engram` 与其行 `dshmem` 已启用；按页面提示重载或重启 DSH，新建会话后即可使用。
+
+无需在用户机器上构建：仓库内已包含构建好的 `dist/` 与 `client/`；DSH 的插件管理器负责 pnpm 安装与 bundle 注册。
+
+### 方式二：离线包（GitHub Release 资产）
+
+在 [Releases](https://github.com/Wanaki-Ame/DSHMem-engram/releases) 下载当前版本（`v0.4.0`）：
+
+| 文件 | 用法 |
+|---|---|
+| `dsh-engram-0.4.0.zip` | 解压出 `dsh-engram-0.4.0/` 目录，在「添加插件 → 本地目录」选择该目录 |
+| `dsh-engram-0.4.0.tgz` | 作为安装 spec 填入（或填本地绝对路径） |
+| `SHA256SUMS.txt` | 校验下载：`Get-FileHash <文件> -Algorithm SHA256`，Linux/macOS 用 `sha256sum -c` |
+
+### 方式三：从源码 / 开发目录安装
 
 ```powershell
-# 1. 安装本地依赖并构建（依赖只装在项目内，不写全局）
-npm install
-npm run build
-
-# 2. 安装到当前 profile（也可在「插件」页用「添加插件 → 本地目录」选择本目录）
-#    这一步由 DSH 完成 pnpm 安装与 bundle 注册
-# 3. 重启 DSH（或按插件页提示重新加载），新建会话后即可用 memory_remember / memory_recall
-
-# 生成离线包（release/*.tgz、*.zip、SHA256SUMS.txt、RELEASE_NOTES.md）
-npm run package
+npm install          # 只安装项目内依赖
+npm run build        # 输出 dist/
+# 然后在 DSH「插件 → 添加插件 → 本地目录」选择本仓库目录
+# 或 npm run package 生成离线包（release/*.tgz、*.zip、SHA256SUMS.txt、RELEASE_NOTES.md）
 ```
 
-安装后可在 **插件**（左侧栏的面板列表里）找到 `Engram`（bundle 名 `dsh-engram`）：bundle 页会直接渲染「记忆参数」配置卡，点行 `dshmem` 的「配置」打开同一份表单。停用该行会同时卸载五个工具、全部钩子和内存索引。
+### 安装后
+
+- 在 **插件** 页找到 `Engram`（bundle 名 `dsh-engram`）：bundle 页直接渲染「记忆参数」配置卡；点行 `dshmem` 的「配置」打开同一份表单。
+- 配置在插件激活时快照；在配置卡保存后需要**重载插件或重启 DSH** 才生效。密钥字段（`vector.apiKey`）以掩码显示，设置接口不回传明文。
+- 停用行 `dshmem` 会同时卸载五个工具、全部钩子和内存索引；移除插件不会自动删除已有的记忆数据（数据在 `~/.dsh/dshmem` 或存储域目录中）。
+
+## 快速上手
+
+在会话中让模型记住一条约定，再在新会话里提问：
+
+```text
+memory_remember  content="本仓库用 npm test 运行测试" kind="decision" tags=["test"]
+memory_recall    query="怎么运行测试"
+```
+
+每次**新的真实用户输入**到达时，插件也会自动注入一段与问题相关的记忆快照（`autoRecall` 默认开启）。写入时用 `kind` 区分事实、决定、偏好、教训或临时笔记：`fact` / `decision` / `preference` / `lesson` / `scratch`。
 
 ## 五个工具
 
-| 工具 | 用途 | 关键输入 | 结果 |
+| 工具 | 用途 | 关键输入 | 主要结果 |
 |---|---|---|---|
-| `memory_remember` | 写入记忆 | `content`、`kind`；可选 `scope`、`tags`、`importance`、`ttlSeconds` | `status`、`id`、`rev`、`scope`、`warnings` |
-| `memory_recall` | 检索记忆 | `query`；可选 `topK`、`maxTokens`、`scope`、`tags`、`kind` | `hits`、`text`、`usage`、`truncated`、`hasMore`、`considered`、`view` |
-| `memory_update` | 修正记忆 | `memoryId`、`expectedRev`；至少一项 `content`、`tags`、`importance`、`ttlSeconds`、`invalidate` | `id`、`rev`、`scope`、`updatedAt` |
-| `memory_forget` | 删除记忆 | `memoryId`、`expectedRev`；可选 `mode`、`reason` | `status` |
-| `memory_list` | 浏览记忆 | 可选 `scope`、`tag`、`kind`、`pageSize`、`cursor`、`includeInvalidated` | `items`、`total`、`nextCursor` |
+| `memory_remember` | 写入一条记忆 | `content`、`kind`；可选 `scope`、`tags`、`importance`、`ttlSeconds` | `status`（created / existing / existing-metadata-differs）、`id`、`rev`、`scope`、`warnings` |
+| `memory_recall` | 检索记忆并按预算返回 | `query`；可选 `topK`、`maxTokens`、`scope`、`tags`、`kind` | `hits`、`text`、`usage`、`truncated`、`hasMore`、`considered`、`view` |
+| `memory_update` | 原地修正或作废一条记忆 | `memoryId`、`expectedRev`；至少一项 `content`、`tags`、`importance`、`ttlSeconds`、`invalidate`（可带 `invalidReason`） | `id`、`rev`、`scope`、`updatedAt` |
+| `memory_forget` | 删除或作废一条记忆 | `memoryId`、`expectedRev`；可选 `mode`（delete / invalidate）、`reason` | `status`（deleted / invalidated / absent）、`id` |
+| `memory_list` | 按时间浏览 / 定位记忆 id | 可选 `scope`、`tag`、`kind`、`pageSize`、`cursor`、`includeInvalidated` | `items`（含 `preview`）、`total`、`nextCursor` |
 
-写入时用 `kind` 区分事实、决定、偏好、教训或临时笔记：`fact` / `decision` / `preference` / `lesson` / `scratch`。`memory_recall` 在 token 预算内返回最佳匹配；`memory_list` 用于按时间浏览或定位待修正的 id。
+`memory_recall` 的 `topK` 与 `maxTokens` 只能收紧配置预算，不能突破。`memory_list` 的预览会被截断，需要完整正文时用 `memory_recall`。
 
-失败使用稳定错误码：`SCOPE_UNAVAILABLE`、`INVALID_INPUT`、`REV_CONFLICT`、`DUPLICATE_MEMORY`、`CAPACITY_REACHED`、`READ_ONLY`、`NOT_FOUND`、`STORE_ERROR`、`CLOSED`。所有写操作都要求 `expectedRev`，并发修正只有一个能成功。
+写入失败使用稳定错误码：`SCOPE_UNAVAILABLE`、`INVALID_INPUT`、`REV_CONFLICT`、`DUPLICATE_MEMORY`、`CAPACITY_REACHED`、`READ_ONLY`、`NOT_FOUND`、`STORE_ERROR`、`CLOSED`、`PROVIDER_UNAVAILABLE`。所有写操作都要求 `expectedRev`，并发修正只有一个能成功。
 
 ## 作用域
 
@@ -70,139 +127,73 @@ npm run package
 | `project` | 会话 cwd 最近的仓库根（无 `.git` 时取规范化 cwd） | 默认写入级别；同一仓库子目录共享；不同路径的同名项目隔离 |
 | `global` | `global` | 整个 profile 可见；写入必须显式指定；多人共享 profile 时用 `allowGlobal: false` 关闭 |
 
-读取顺序是 session → project → global，`scopeFilter` 只能收窄，不能越权。按 id 的更新/删除与召回执行同一套可见性检查，标签也不能扩大可见范围。
+读取顺序是 session → project → global；`scopeFilter` / `scope` 只能收窄，不能越权。按 id 的更新、删除与召回执行同一套可见性检查，标签也不能扩大可见范围。
 
-## 检索、融合与预算
+## 检索与预算
 
-1. **特征**：正文与查询统一做 NFKC 和小写；中文取二元/三元片段与短整句；英文按词；命令、路径、点号标识符另存为完整标识符，并可精确命中。
-2. **打分**：以 IDF 加权的查询覆盖率为主，`(命中权重/查询权重)^0.6 × 0.8`，子线性压缩避免长问句被虚词稀释；完整标识符 +0.18，标签原样出现 +0.25。
-3. **多路召回**：词法通道始终启用；启用向量时向量通道也产出独立排名，两路用 RRF（k=60）融合，先按各通道原始分过阈值，再按融合分排序；同分依次比 importance、更新时间、作用域具体程度、id。
-4. **预算**：默认自动注入 ≤4 条 / 512 tokens，显式召回 ≤8 条 / 800 tokens。**逐条累加后对最终渲染串重新计数**（含标题、来源字段、分隔符），放不下就尝试降级为一行摘要，仍放不下才跳过。
+### 检索与融合
+
+1. **特征**：正文与查询统一做 NFKC 和小写；中文取二元 / 三元片段与短整句；英文按词；命令、路径、点号标识符另存为完整标识符，并可精确命中。
+2. **打分**：以 IDF 加权的查询覆盖率为主，公式为 `(命中权重 / 查询权重)^0.6 × 0.8`，子线性压缩避免长问句被虚词稀释；完整标识符 +0.18，标签原样出现 +0.25。
+3. **多路召回**：词法通道始终启用；启用向量时向量通道也产出独立排名，两路用 RRF（k=60）融合，先按各通道原始分过阈值，再按融合分排序；同分依次比较 importance、更新时间、作用域具体程度、id。
+4. **可选排序开关**：`dedupeHits`（默认开）丢弃同次结果的近重复命中；`maxHitsPerSession`（默认 0 关闭）限制同一来源会话的命中数；`recencyBand`（默认 0 关闭）让分数在同一窄带内优先较新记录；`supersedeOnWrite`（默认关）在写入冲突事实时自动作废旧记录。
 5. **计量**：内置估算器按 CJK 1 token/字、其余非空白 0.3 token/字向上取整；若宿主提供 `tokenMeter`，取两者较大值，估算模式随结果返回（`usage.estimator`）。`tokenCalibration` 可按实际分词器校准（DeepSeek 中文约 0.6–0.7 token/字）。
 
-### 上下文视图与预算 v2（0.3.0）
+### 上下文视图（view）
 
-每次召回/注入都编译成一个不可变的 **view**，随结果返回：
+每次召回 / 注入都会编译成一个不可变的 **view**。`memory_recall` 在结构化结果里返回完整 `view`：
 
 | 字段 | 含义 |
 |---|---|
-| `view.id` | `view:<12 hex>` 摘要，输入 = kind + query + 预算 + 命中 `id@rev` + 渲染文本 + 诊断；同样输入必得同样 id |
+| `view.id` | `view:<12 hex>` 摘要；输入 = kind + query + 预算 + 命中 `id@rev` + 渲染文本 + 诊断；同样输入必得同样 id |
+| `view.kind` | `inject`（自动注入）或 `tool`（显式召回） |
 | `view.budget` | `{ limit, used, estimator }`，与 `usage` 同源 |
-| `view.layers` | 各层贡献条数：`recall`、`profile` |
-| `view.diagnostics` | 有代码的降级说明：`vector-degraded` / `budget-dropped` / `budget-stubbed` / `dedupe-dropped` / `session-cap-dropped` / `profile-truncated` / `records-truncated` |
+| `view.layers` | 各层贡献条数：`profile`（稳定层）、`recall`（主召回层） |
+| `view.diagnostics` | `{ code, message }` 数组（消息不含正文） |
 | `view.dropped` / `view.stubbed` | 被整条丢弃 / 只以摘要出现的条数 |
 
-预算引擎在"渲染后重新计数"这个不变量周围加了三条策略：
-
-1. **每条上限**（`stubbed` 之外）：单条不允许吃掉全部预算；默认 1（不限制），调低可让位给更多条。
-2. **分档渲染**：整条放不下时先降级为一行摘要（`stubChars`，默认 40 字符；0 关闭），保留 `scope · kind · id@rev` 和预览，模型仍能按 id 继续读；只有摘要也放不下才丢弃。
-3. **截断披露**（`discloseTruncation`，默认开）：有丢弃时在块末追加一行"另有 N 条未展示"，并**预先为这行预留 token**，保证追加后仍不超预算——模型因此不会把"预算用完"误读成"没有更多记忆"。
-
-可选的门限 `scoreDecay`（默认 0，关闭）在分数低于 `最高分 × decay^位次` 时停止填充，用于"少而准"的场景；默认关闭是因为它会改变已标定的召回结果。
-
-#### 首条预算：`firstHitChars` 与 `injectTokens` 怎么对齐（0.3.0 实测）
-
-`firstHitChars` 是**字符**，`injectTokens` 是 **token**，两者没有换算关系。中文下 512 tokens ≈ 512 字，所以默认的 900 字符上限在自动注入里**永远到不了**——首条实际在约 500 字处被预算截断；英文 0.3 token/字时，900 字符 ≈ 270 tokens 才真正生效。
-
-实测（949 字长记忆，查询命中，答案在正文末尾）：
-
-| 配置 | 注入正文 | 末尾答案 | tokens | 诊断 |
-|---|---|---|---|---|
-| `injectTokens=512`，`firstHitRatio=1`（默认） | 516 字 | 丢失 | 489 | `first-hit-capped` |
-| `injectTokens=512`，`firstHitRatio=0.5` | 288 字 | 丢失 | 261 | `first-hit-capped` |
-| `injectTokens=512`，`firstHitRatio=0.3` | 185 字 | 丢失 | 158 | `first-hit-capped` |
-| `injectTokens=1024`，`firstHitRatio=1` | 658 字 | **保留** | 624 | — |
-
-结论：**要"读得深"，加预算是唯一有效手段**（`firstHitRatio` 只决定预算怎么分，不能凭空变出正文）；**要"读得多"，调低 `firstHitRatio`**。两者都不影响短记忆的召回指标：16 题离线回放三种比例都是 13/16，标定语料可达召回都是 24/46（52.2%）、寒暄误注入 0、普通请求误注入 2/25。因此默认保持 `firstHitRatio=1`（"一条深读"），与 0.2.0 的标定一致；`firstHitRatio` 是给"广度优先"部署的显式旋钮。
-
-#### 分层预算：稳定层固定，主召回拿剩余（0.3.0 落地 + 大语料实测）
-
-`profileTokens` 以前只是一个没被使用的配置项。0.3.0 把它变成**真正的分层预算**：
-
-```
-预算 B（injectTokens / toolTokens）
-├─ 稳定层（autoProfile 命中时）：先按 profileTokens 渲染，最多花 P 个 token
-└─ 主召回层：绝对上限仍是 B，因此自动拿到 B − 已用 的剩余额度
-```
-
-两层拼成**同一条消息、同一个硬预算**：每渲染一行都用"标题 + 已提交内容 + 新行"重新计数，追加披露行时也会为它预留 token。`profileTokens=0` 表示不单独预留，稳定记忆退回主预算（等价于旧行为）；稳定层被自己的额度裁掉时，`view.diagnostics` 给出 `profile-budget-capped`。
-
-**为什么值得做**（合成语料，5,000 条记忆 / 200 条查询，每条查询恰好对应"一条长稳定偏好 + 一条目标事实"）：
-
-| 配置 | 平均 tokens | 平均命中 | 目标命中率 | profile 层 | p50 / p95 |
-|---|---:|---:|---:|---:|---:|
-| `profileTokens=0`，`injectTokens=512` | 418 | 1.4 | **35.5%** | — | 5.9 / 10.3 ms |
-| `profileTokens=64`，512 | 233 | 2.0 | **100%** | 100% | 5.3 / 8.6 ms |
-| `profileTokens=128`，512 | 277 | 2.0 | 100% | 100% | 5.4 / 8.2 ms |
-| `profileTokens=256`，512 | 340 | 2.0 | 100% | 100% | 5.1 / 6.3 ms |
-| `profileTokens=0`，`injectTokens=1024` | 485 | 2.0 | 100% | — | 5.3 / 8.9 ms |
-
-读法：在默认的 512 预算下，一条 520 字的稳定偏好会**吃掉整份共享预算**，目标事实进不来（命中率 35.5%）；把稳定层钉到 64 token 后，目标事实稳定进入（100%），而平均 token 反而从 418 降到 233——不是"多给"，而是"分对"。预算放宽到 1024 时两种做法都能命中，所以分层预算的价值集中在**紧预算**，也就是自动注入的默认场景。
-
-大语料回归（LongMemEval-S，50 题 × 每题目 20 个会话的真实语料）：分层改造前后 `evidenceAt5` 48/50、`answerAt10` 42/50、`answerInHits` 21/50 不变，`answerAt5` 37→38（噪声内），平均 tokens 2891→2898。复现命令：
-
-```powershell
-npm run profile-budget -- --records 5000 --queries 200   # 合成大语料分层预算实验
-node scripts/longmem-batch.mjs --limit 50 --sessions 20  # 真实大语料回归（需 .calib/longmemeval_s.json）
-```
-
-**更大样本（100 题 × 每题 50 会话，约 4.8 万轮对话）**：
-
-| 指标 | 50 题 × 20 会话 | 100 题 × 50 会话 |
-|---|---|---|
-| 证据会话进前 5 | 48/50（96%） | 96/100（96%） |
-| 答案 @5 / @10 | 76% / 84% | 67% / 76% |
-| 答案文本在命中中 | 42% | 42% |
-| 多证据全中 | 29/32（91%） | 51/66（77%） |
-| 平均 tokens | 2898 | 3025 |
-| 每题记录数 | 197 | 477 |
-
-读法：证据召回在 10 倍语料下仍是 96%（其中排第 1 的有 82/100），答案覆盖的下降来自每题干扰会话 20→50 的难度变化（多证据全中 91%→77%），不是预算不够——token p90 是 3702/4000，只有 1/100 题用到 3900 以上。每题 p50 11.5 s / p95 13.4 s，绝大部分花在 477 条记录的写入与索引上，单次召回本身在毫秒级。同题复跑 50 题 × 50 会话：证据 47/50、答案@5 36/50、@10 41/50、答案在命中中 21/50、2958 tokens。复现：`node scripts/longmem-batch.mjs --limit 100 --sessions 50`。注：`.calib/` 里的旧报告生成于 2026-11-29，早于 0.2.0 提交，token 口径不同，不能直接当跨版本基线。
-
-渲染细节：截断按 **Unicode 码点**切片，不会切开代理对（emoji 不会变成半个字符）；估算器带 `+1` 的固定开销，因此预算语义是"宁少勿爆"。
-
-#### 对话内可见：注入消息带 `view`，回合尾部一行摘要（0.3.0）
-
-`view` 不只出现在 `memory_recall` 的结构化结果里。自动注入时，宿主把同一份摘要挂到注入消息的 `source` 上：
+自动注入时，宿主把同一份视图的紧凑摘要挂到注入消息的 `source` 上：
 
 ```json
 { "kind": "dshmem", "form": "snapshot", "inputId": "…",
-  "view": { "id": "view:…", "limit": 512, "used": 233,
+  "view": { "id": "view:…", "limit": 512, "used": 233, "estimator": "heuristic-cjk-v1+host-meter",
             "layers": [{ "name": "profile", "records": 1 }, { "name": "recall", "records": 2 }],
             "diagnostics": ["budget-stubbed"], "dropped": 0, "stubbed": 1 } }
 ```
 
-浏览器半边注册了 `conversation.chat.turnTail`（id `dshmem-turn-view`，order 90）：它从槽位 props（`view` 或会话事件里的 `user/message` source）读取这份摘要，渲染一行
+注入消息的 `source.view.diagnostics` 是诊断码字符串数组；`memory_recall` 的 `view.diagnostics` 是带 `message` 的对象数组。
 
-```text
-记忆视图 · 3 条 · 233/512 tokens · 诊断: budget-stubbed
-```
+### 诊断码
 
-没有降级时省掉诊断段；拿不到数据时组件返回 `null`，不会在对话里留下空行。旧版 shell 没有该槽位时注册被安全跳过，配置卡不受影响。这个组件只读展示、不发请求——插件没有新增 RPC。
+| 诊断码 | 含义 |
+|---|---|
+| `vector-degraded` | 向量通道失败或超时，已退回词法结果 |
+| `budget-dropped` | 有命中因整条放不进预算而被丢弃 |
+| `budget-stubbed` | 有命中只以一行摘要出现 |
+| `first-hit-capped` | 首条正文被预算截短（可提高预算或调低 `firstHitRatio`） |
+| `profile-budget-capped` | 稳定层被 `profileTokens` 额度裁掉 |
+| `dedupe-dropped` | 同次召回折叠了近似重复命中 |
+| `session-cap-dropped` | 命中有因 `maxHitsPerSession` 超限被丢弃 |
+| `profile-truncated` | 有稳定候选项未进入本次视图 |
+| `records-truncated` | 有排序靠后的记录被 `topK` / 命中上限截掉 |
 
-#### `scoreDecay` 标定（默认仍为 0）
+### 预算策略
 
-`scoreDecay` 在"下一条分数低于 `最高分 × decay^位次`"时停止填充。它默认关闭，因为会改变标定行为；三套语料的实测：
+1. **渲染后重新计数**是硬性不变量：标题、每条记录的固定字段、已提交内容与新增行都重新计数，保证最终渲染串不超过预算。
+2. **分档渲染**：整条放不下时先降级为一行摘要（`stubChars`，默认 40 码点；保留 `scope · kind · id@rev` 与预览，结构化命中带 `stub: true`）；摘要也放不下才丢弃。`stubChars: 0` 关闭摘要降级。
+3. **截断披露**（`discloseTruncation`，默认开）：有丢弃时在块末追加“另有 N 条未展示”，并**预先为这行预留 token**，追加后仍不超预算。
+4. **首条与每条上限**：`firstHitRatio`（0.05–1，默认 1）限制首条最多占用预算的比例；默认 `1` 表示“一条深读”，调低（如 0.55）把预算让给更多条。
+5. **边际效用门限** `scoreDecay`（0–0.95，默认 0 关闭）：下一条分数低于 `最高分 × decay^位次` 时停止填充；默认关闭以免改变标定召回。
+6. **分层稳定预算** `profileTokens`（默认 128，0 = 不单独预留）：开启 `autoProfile` 且命中稳定记忆时，稳定层先按 `profileTokens` 渲染，主召回层自动使用剩余额度；两层仍是一条消息、同一个硬预算。稳定层被裁掉时返回 `profile-budget-capped`。
+7. **正文长度**：自动注入中非首条正文最多 280 码点；首条按 `firstHitChars`（默认 900）与预算放宽。显式召回最多 `maxContentChars`（默认 1000）码点。截断按 Unicode 码点切片，不会切开代理对；估算器带 `+1` 固定开销，语义是“宁少勿爆”。
 
-| `scoreDecay` | 16 题回放 | 平均 tokens | 可达召回 | 寒暄误注入 | 普通误注入 | 注入平均 tokens |
-|---|---:|---:|---|---:|---:|---:|
-| **0（默认）** | 13/16 | 43 | 24/46（52.2%） | 0 | 2/25 | 15.9 |
-| 0.4 | 13/16 | 42 | 24/46 | 0 | 2/25 | 15.8 |
-| 0.5 | 13/16 | 40 | 24/46 | 0 | 2/25 | 15.7 |
-| 0.6 | 13/16 | 38 | 24/46 | 0 | 2/25 | 14.2 |
-| 0.8 | **10/16** | 27 | 24/46 | 0 | 2/25 | 14.2 |
+> `firstHitChars` 是**字符**，`injectTokens` 是 **token**：中文下 512 token 约 512 字，所以默认 900 字符的 `firstHitChars` 在自动注入里实际到不了 900，首条会先在约 500 字处被预算截断（诊断 `first-hit-capped`）。要“读得深”应提高 `injectTokens`；要“读得多”应调低 `firstHitRatio`。实测见下文。
 
-LongMemEval-S（50 题 × 20 会话）：`decay=0.5` 与 `0.6` 的 `evidenceAt5` 48/50、`answerAt10` 42/50、`answerInHits` 21/50、多证据 29/32 全部不变，平均 tokens 2898 → 2882 / 2884。
+### 自动注入与去重
 
-结论：**收益很小（LongMemEval 只省 0.5%），而 0.8 已经明显伤召回**，所以默认保持 0。只有在自己的语料上复跑 16 题不丢分、又确实需要压 token 时，0.5–0.6 才是合理档位。
-
-```powershell
-npm run score-decay   # 上表：16 题回放 + 标定语料，一次跑完
-```
-
-自动注入只在**新的真实用户输入**上触发一次：取本步最新一条 `source.kind === 'user'` 的消息，用其消息 id 作去重键；只有观察到该快照真正提交（`session/event` 中出现本插件来源）才记为已注入。工具循环、重试、被拒绝的步骤都不会重复或吞掉召回。
-
-注入块形如：
+- 只在**新的真实用户输入**上触发一次：取本步最新一条 `source.kind === 'user'` 的消息，用其消息 id 作去重键；输入少于 2 个字符时不触发。
+- 只有观察到该快照真正提交（`session/event` 中出现本插件来源）才记为已注入；工具循环、重试、被拒绝的步骤不会重复或吞掉召回。
+- 注入块形如：
 
 ```text
 【记忆参考】
@@ -211,11 +202,21 @@ npm run score-decay   # 上表：16 题回放 + 标定语料，一次跑完
 
 正文中的换行与控制字符会被压成空格，记录无法伪造新的来源行。
 
-## 阈值标定（实测）
+### 对话内摘要
 
-默认阈值不是拍的：`test/calibration.test.mjs` 用自造语料（标注查询 + 负样本）做回归门禁，改动评分或默认值导致指标下降会直接测试失败。
+浏览器半边注册了 `conversation.chat.turnTail`（id `dshmem-turn-view`，order 90）。在 DSH 0.3.0 中它通过标准 prop `useChat` 从当前 Turn 的 Chat `context` 节点读取 `source.view`（Turn 索引未加载时回退扫描 `snapshot.legacy.nodes`；旧版 props 形态继续兼容），渲染一行：
 
-词法对照可运行 `npm run benchmark -- --bm25`。查询别名通过 `DSHMEM_QUERY_ALIASES_JSON` 提供，例如 `{"最新日志":"日志"}`，对照结果只改变本次 benchmark，不会写回记忆正文。
+```text
+记忆视图 · 3 条 · 233/512 tokens · 诊断: budget-stubbed
+```
+
+没有降级时省略诊断段；拿不到数据时组件返回 `null`，不会在对话里留下空行。旧版 shell 没有该槽位时注册被安全跳过，配置卡不受影响。组件只读展示、不发请求。
+
+## 标定与评测
+
+### 自动注入阈值
+
+`test/calibration.test.mjs` 用自造语料（标注查询 + 负样本）做回归门禁，改动评分或默认值导致指标下降会直接失败。`npm run benchmark -- --bm25` 可做词法对照；查询别名通过 `DSHMEM_QUERY_ALIASES_JSON` 提供（例如 `{"最新日志":"日志"}`），只影响本次 benchmark，不写回正文。
 
 关键结论（`topK=4`，`budget=512`）：
 
@@ -226,59 +227,167 @@ npm run score-decay   # 上表：16 题回放 + 标定语料，一次跑完
 | **0.28** | **52.2%** | **4.0%（1/25）** | **0%** | **6.1%** |
 | 0.32 | 30.4% | 0% | 0% | 3.4% |
 
-- **保留 0.28**：再降 0.04 只多 4 个百分点召回，却会多注入一条无关记忆（“你能看到这个文件吗” → `invalidatedAt` 说明）；再升 0.04 召回掉到 30%。0.28 下唯一残留的注入是“用 PowerShell 跑一下 → 用户在 Windows 上开发”，属于可接受的主题相关。
-- **预算 512 偏保守**：正样本平均只用 16 tokens，96–768 之间召回不变；余量留给单条长记忆（注入块首条正文上限 900 字符、其余 280 字符）。
-- **词法上限**：55 条正样本里 46 条与记忆共享稀有词或标识符，其中 52.2% 能在 0.28 下自动召回；其余 9 条只能靠同义词理解，属于可选向量通道的场景。
-- **性能**：10,000 条时热召回 p50 15.0 ms / p95 22.4 ms，冷建索引 302 ms，索引常驻堆约 50 MB；100 条时 p95 0.53 ms。
+保留 `0.28`：再降 0.04 只多 4 个百分点召回却会多注入一条无关记忆，再升 0.04 召回掉到 30%。预算 512 偏保守：正样本平均只用约 16 tokens，96–768 之间召回不变，余量留给单条长记忆。
+
+### 离线回放与向量
+
+`npm run benchmark` 是 LOCOMO 式的离线回放（25 条记忆 / 16 题：单跳、多跳、时序、负例）：纯词法 13/16，词法 + 向量 14/16（单跳 3/6 → 4/6；多跳与时序全中；负例零注入）。向量对无关提问的弱相似下限实测在余弦 0.41，因此 `vector.minScore` 定为 0.45，自动注入另用更严的 `minScoreInject=0.60`。
+
+### 分层预算实测
+
+合成语料：5,000 条记忆 / 200 条查询，每条查询对应“一条长稳定偏好 + 一条目标事实”：
+
+| 配置 | 平均 tokens | 平均命中 | 目标命中率 | profile 层 | p50 / p95 |
+|---|---:|---:|---:|---:|---:|
+| `profileTokens=0`，`injectTokens=512` | 418 | 1.4 | **35.5%** | — | 5.9 / 10.3 ms |
+| `profileTokens=64`，512 | 233 | 2.0 | **100%** | 100% | 5.3 / 8.6 ms |
+| `profileTokens=128`，512 | 277 | 2.0 | 100% | 100% | 5.4 / 8.2 ms |
+| `profileTokens=256`，512 | 340 | 2.0 | 100% | 100% | 5.1 / 6.3 ms |
+| `profileTokens=0`，`injectTokens=1024` | 485 | 2.0 | 100% | — | 5.3 / 8.9 ms |
+
+紧预算下，一条 520 字的稳定偏好会吃掉共享预算，把稳定层钉到固定额度后目标事实稳定进入，平均 token 反而更少。复现：`npm run profile-budget -- --records 5000 --queries 200`。
+
+### LongMemEval-S
+
+| 指标 | 50 题 × 20 会话 | 100 题 × 50 会话 |
+|---|---:|---:|
+| 证据会话进前 5 | 48/50（96%） | 96/100（96%） |
+| 答案 @5 / @10 | 76% / 84% | 67% / 76% |
+| 答案文本在命中中 | 42% | 42% |
+| 多证据全中 | 29/32（91%） | 51/66（77%） |
+| 平均 tokens | 2898 | 3025 |
+| 每题记录数 | 197 | 477 |
+
+100 题 × 50 会话（约 4.8 万轮对话）中，证据召回保持 96%（排第 1 的 82/100），token p90 为 3702/4000（仅 1/100 题 ≥3900），说明预算和排序已非瓶颈；答案覆盖下降来自每题干扰会话从 20 增到 50。同题复跑 50 题 × 50 会话：证据 47/50、答案@5 36/50、@10 41/50、答案在命中中 21/50、2958 tokens。复现：`node scripts/longmem-batch.mjs --limit 100 --sessions 50`。`.calib/` 里的旧报告生成于 2026-11-29，早于 0.2.0，token 口径不同，不能直接当跨版本基线。
+
+> 错误分析：证据会话召回已接近上限（96%），真正的瓶颈是**命中会话内的答案轮次覆盖不足**——失败题中约 11/12 的答案轮次其实就在已命中的会话里，却没有进入上下文；另有 multi-session / temporal 组合题与偏好类语义缺口。计划中的会话窗口展开（`sessionWindow`）预计能把答案命中率从约 67% 提升到约 80%；向量通道继续补语义缺口。
+
+### `scoreDecay` 与首条预算
+
+`scoreDecay` 默认 0。三套语料实测：0 / 0.4 / 0.5 / 0.6 的 16 题回放均为 13/16、可达召回 24/46、误注入不变；0.8 降到 10/16。LongMemEval-S（50 题 × 20 会话）下 0.5 / 0.6 指标不变、平均 tokens 只省约 0.5%，因此默认保持 0；只有在自己的语料上复跑不丢分且确实需要压 token 时，0.5–0.6 才是合理档位。复现：`npm run score-decay`。
+
+949 字长记忆命中且答案在正文末尾时的首条预算实测：
+
+| 配置 | 注入正文 | 末尾答案 | tokens | 诊断 |
+|---|---|---|---:|---|
+| `injectTokens=512`，`firstHitRatio=1`（默认） | 516 字 | 丢失 | 489 | `first-hit-capped` |
+| `injectTokens=512`，`firstHitRatio=0.5` | 288 字 | 丢失 | 261 | `first-hit-capped` |
+| `injectTokens=512`，`firstHitRatio=0.3` | 185 字 | 丢失 | 158 | `first-hit-capped` |
+| `injectTokens=1024`，`firstHitRatio=1` | 658 字 | **保留** | 624 | — |
+
+结论：要读得深，提高预算是唯一有效手段；`firstHitRatio` 只决定预算怎么分。降低 `firstHitRatio` 不影响 16 题离线回放（13/16）和标定语料（24/46，寒暄误注入 0，普通误注入 2/25）。
 
 ## 配置
 
-所有字段都有默认值，可在 **插件 → Engram → 配置** 卡片里填写（browser half 通过 `plugins.bundle.config` 槽渲染，直接读写同一个设置命名空间）。保存写回 profile 补丁；插件在激活时快照配置，因此**保存后需要重启 DSH**（或重新加载该插件）才生效。密钥字段带 `role('secret')`：输入框掩码，设置接口返回时会被结构性剥离，只告诉界面“已设置/未设置”，不会回传明文；卡片也只显示“已设置，留空保持不变”。
+所有字段都有默认值，可在 **插件 → Engram → 配置** 卡片里填写（浏览器半边通过 `plugins.bundle.config` / `plugins.row.config` 槽渲染，直接读写同一个设置命名空间）。保存写回 profile 补丁；插件在激活时快照配置，因此**保存后需要重载插件或重启 DSH** 才生效。密钥字段带 `role('secret')`：输入框掩码，设置接口返回时被结构性剥离，只告诉界面“已设置 / 未设置”，不会回传明文。
+
+### 基础与存储
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `enabled` / `readOnly` | `true` / `false` | 总开关；只读时仍可 recall、list、自动召回 |
-| `defaultScope` / `allowGlobal` | `project` / `true` | 默认写入级别；是否开放 global |
-| `autoRecall` / `autoRecallMinScore` | `true` / `0.28` | 是否自动注入、注入门槛 |
-| `autoProfile` / `profileTopK` / `profileMinScore` | `false` / `1` / `0.15` | 可选稳定层；偏好意图可进入稳定层，普通问题仍需通过相关度门槛 |
-| `profileTokens` | `128` | 稳定层的固定 token 预算；命中时该层先按此额度渲染，主召回自动用剩余额度（0 = 不单独预留） |
-| `injectTopK` / `injectTokens` | `4` / `512` | 自动注入条数与 token 上限 |
-| `firstHitChars` | `900` | 首条正文的字符上限；受预算约束，中文默认预算下实际到不了 900 |
-| `firstHitRatio` | `1` | 首条最多占用预算的比例（0.05–1）；1 = 一条深读，调低 = 让位给更多条 |
-| `toolTopK` / `toolTokens` | `8` / `800` | 显式召回条数与 token 上限 |
-| `stubChars` | `40` | 预算不足时的一行摘要长度；0 关闭摘要降级 |
-| `discloseTruncation` | `true` | 有丢弃时在块末追加“另有 N 条未展示”（内容用 token 预先预留） |
-| `scoreDecay` | `0` | 边际效用门限（0–0.95）；大于 0 时低分尾部提前停止填充 |
+| `enabled` | `true` | 总开关；关闭后不注册任何工具与钩子 |
+| `storage` | `domain` | 持久化后端：`domain`（宿主存储域）、`markdown`（一条一个 `.md`）、`json`（单个 JSON 文件） |
+| `readOnly` | `false` | 只读模式：禁止写入；recall、list 与自动召回仍可用 |
+| `defaultScope` | `project` | 写入未指定 `scope` 时的级别 |
+| `allowGlobal` | `true` | 是否允许 `global` 作用域写入 |
+| `dataRoot` | `""`（→ `~/.dsh/dshmem`） | Markdown / JSON 后端与存储域回退的数据根目录 |
+| `projectId` | `""` | 固定项目键；留空时按 cwd 最近的 `.git` 根区分项目 |
+| `header` | `【记忆参考】` | 注入块与召回结果上方的标题行 |
+
+### 自动召回与注入
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `autoRecall` | `true` | 每次新的真实用户输入前自动注入快照 |
+| `autoRecallMinScore` | `0.28` | 自动注入最低相关度（0–1，标定值） |
+| `autoProfile` | `false` | 自动注入稳定的 global 偏好和高重要度 project 决策 |
+| `profileTopK` | `1` | 稳定记忆最多注入几条 |
+| `profileTokens` | `128` | 稳定层的固定 token 预算；0 = 不单独预留 |
+| `profileMinScore` | `0.15` | 稳定记忆进入自动召回的最低相关度 |
+| `injectTopK` | `4` | 自动注入最多几条 |
+| `injectTokens` | `512` | 自动注入 token 上限；0 关闭自动注入 |
+| `firstHitChars` | `900` | 自动注入首条正文的字符上限；受预算约束 |
+| `firstHitRatio` | `1` | 首条最多占用预算的比例（0.05–1）；1 = 一条深读 |
+| `showDates` | `false` | 注入块中每条记忆加日期前缀（利于“多少天前”类问题） |
+| `dedupeHits` | `true` | 同次召回丢弃近重复命中 |
+| `maxHitsPerSession` | `0` | 同一来源会话最多保留的命中数；0 = 不限制 |
+| `recencyBand` | `0` | RRF 分数同一窄带内优先较新记录（0 关闭） |
+| `supersedeOnWrite` | `false` | 写入新事实时自动作废相似且冲突的旧记录 |
+| `supersedeThreshold` | `0.7` | 判定同一事实的相似度阈值（0.5–0.99） |
+| `stubChars` | `40` | 预算不足时摘要预览长度（码点）；0 关闭摘要降级 |
+| `discloseTruncation` | `true` | 有丢弃时在块末追加“另有 N 条未展示”（预留 token） |
+| `scoreDecay` | `0` | 边际效用门限（0–0.95）；0 关闭 |
 | `tokenCalibration` | `1` | token 估算校准系数（0.3–1.5）；按实际分词器调低可更填满预算 |
-| `listPageSize` / `maxContentChars` | `20` / `1000` | 列表分页；单条正文上限（Unicode 码点） |
-| `defaultImportance` / `defaultTtlSeconds` | `3` / `0` | 重要度与 TTL 默认值，0 表示不过期 |
-| `maxRecordsPerScope` / `eviction` | `2000` / `safe` | 分区容量；`safe` 只回收过期、作废、超 1 小时的 scratch |
-| `nearDuplicateThreshold` | `0.7` | 字符二元组 Jaccard 达到该值即提示“近似条目” |
-| `lexicalMode` | `coverage` | `coverage` 为默认标定模式，`bm25` 用于对照评测 |
-| `queryAliases` | `{}` | 查询短语替换，例如 `{"最新日志":"日志"}`，不修改记忆正文 |
-| `projectId` | 空 | 固定项目键，多仓库共用一份项目记忆 |
-| `dataRoot` | `~/.dsh/dshmem` | 仅在存储域不可用时使用的 JSON 回退目录 |
-| `header` | `【记忆参考】` | 注入块标题 |
-| `vector.*` | 关闭 | 见下节：`enabled`、`baseUrl`、`model`、`apiKey`（掩码）、`apiKeyEnv`、`apiKeyFile`、`dimensions`、`topK`、`timeoutMs`、`minScore`（候选 0.45）、`minScoreInject`（注入 0.60）、`maxCandidates`、`provider` |
-| `distill.*` | 关闭 | `enabled`、`allowPromotion`、`provider`、`maxRecords`、`timeoutMs`。晋升默认关闭，开启后 provider 才能把带证据候选写入 project/global |
-| `audit.*` | 关闭 | `enabled`、`path`(JSONL)、`maxEntries` |
-| `observe.toolErrors` / `threshold` | `false` / `3` | 同一工具同一错误重复 N 次后注入一条提醒（不自动写记忆） |
 
-## 存储
+### 工具与治理
 
-优先使用宿主存储域：插件声明 `dshmem` 域与 `records` 表，`per-record` 布局，一条记忆一个文档，落在 profile 的 storage root（本机为 `~/.dsh/storages/dshmem/records/<id>.json`）。损坏的单条文档按 `backup-and-skip` 移出并记录日志，不会拖垮整库。
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `toolTopK` | `8` | `memory_recall` 一次最多返回几条 |
+| `toolTokens` | `800` | `memory_recall` 结果 token 上限 |
+| `listPageSize` | `20` | `memory_list` 默认每页条数 |
+| `maxContentChars` | `1000` | 单条正文最大码点数，超过拒绝并提示拆分 |
+| `defaultImportance` | `3` | 写入未指定重要度时的默认值（1–5） |
+| `maxRecordsPerScope` | `2000` | 单个分区的记忆上限 |
+| `eviction` | `safe` | 容量策略：`safe` 只回收过期 / 作废 / 超 1 小时的 scratch；`off` 直接拒绝 |
+| `defaultTtlSeconds` | `0` | 默认有效期（秒）；0 永不过期 |
+| `nearDuplicateThreshold` | `0.7` | 字符二元组 Jaccard 达到该值即提示“近似条目”（0.5–0.999） |
+| `lexicalMode` | `coverage` | 词法排序模式；`coverage` 为默认标定模式，`bm25` 用于对照评测 |
+| `queryAliases` | `{}` | 查询短语替换，例如 `{"最新日志":"日志"}`；不修改记忆正文 |
 
-宿主没有存储插件时退化为 `${dataRoot}/memories.json`：临时文件 + fsync + 原子重命名，写入失败不会产生“假成功”，损坏文件保留原样并在错误信息里给出路径。
+### 可选增强
 
-一致性：同一宿主内所有写入排在同一条队列上，“去重/版本检查 → 单条提交 → 索引更新”串行执行；提交成功后才更新内存与索引。JSON 后端没有跨进程写锁，约定每个可写数据根由一个宿主独占。
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `vector.enabled` | `false` | 启用向量召回；配合 `baseUrl` 使用内置 OpenAI 兼容 provider |
+| `vector.baseUrl` | `""` | OpenAI 兼容端点（含 `/v1`）；填写后不再需要 provider 模块 |
+| `vector.model` | `text-embedding-3-small` | 嵌入模型名 |
+| `vector.apiKey` | `""` | 密钥（掩码存储；写入 profile 补丁，本机明文） |
+| `vector.apiKeyFile` | `""` | 密钥文件路径（支持 `~/`）；优先级低于 `apiKey` |
+| `vector.apiKeyEnv` | `DSHMEM_EMBEDDING_KEY` | 密钥环境变量名；优先级最低 |
+| `vector.dimensions` | `0` | 请求向量维度；0 使用模型默认值 |
+| `vector.topK` | `8` | 参与 RRF 融合的向量候选条数 |
+| `vector.timeoutMs` | `300000` | 一次嵌入请求的总超时（毫秒） |
+| `vector.injectTimeoutMs` | `6000` | 自动注入等待向量的上限；超时只影响这一轮，后台继续嵌入并回填缓存 |
+| `vector.concurrency` | `5` | 嵌入并发数（上限 5） |
+| `vector.minScore` | `0.45` | 候选余弦相似度下限，低于不进入融合 |
+| `vector.minScoreInject` | `0.60` | 自动注入专用余弦门槛（比 `minScore` 更严） |
+| `vector.maxCandidates` | `200` | 每次召回最多嵌入多少条最近更新的记忆正文 |
+| `vector.provider` | `""` | 自定义向量 provider 模块路径（仅在没有 `baseUrl` 时使用） |
+| `distill.enabled` | `false` | 启用后台 LLM 蒸馏（异步，不阻塞主链路） |
+| `distill.allowPromotion` | `false` | 允许 provider 将带证据的候选晋升到 project / global；默认只写 session |
+| `distill.provider` | `""` | 蒸馏 provider 模块路径；没有 provider 时不会自动写入 |
+| `distill.maxRecords` | `3` | 单轮最多沉淀几条 |
+| `distill.timeoutMs` | `20000` | 一次蒸馏调用超时（毫秒） |
+| `audit.enabled` | `false` | 除内存环形缓冲外追加 JSONL 审计文件 |
+| `audit.path` | `""` | 审计 JSONL 的绝对路径；启用文件审计时必填 |
+| `audit.maxEntries` | `500` | 内存审计环大小 |
+| `observe.toolErrors` | `false` | 统计同一工具的重复失败 |
+| `observe.threshold` | `3` | 同一错误重复多少次后注入一条提醒（不自动写记忆） |
 
-## 治理
+## 存储与治理
+
+### 存储后端
+
+| `storage` | 位置 / 格式 | 说明 |
+|---|---|---|
+| `domain`（默认） | 宿主存储域 `dshmem` 的 `records` 表，一条一个文档（`per-record`），通常位于 `~/.dsh/storages/dshmem/records/<id>.json` | 损坏的单条文档按 `backup-and-skip` 移出并记录日志，不拖垮整库；存储域不可用时回退 JSON |
+| `markdown` | `${dataRoot}/memories/<id>.md`（默认 `~/.dsh/dshmem/memories/`） | 一条记忆一个 `.md` 文件，YAML frontmatter 存结构化字段，正文原文照录；便于直接阅读、`grep`、手改和进 git。旧 `memories.json` 首次打开时自动导入并改名为 `memories.json.migrated` |
+| `json` | `${dataRoot}/memories.json`（默认 `~/.dsh/dshmem/memories.json`） | 临时文件 + fsync + 原子重命名；写入失败不会产生“假成功”；损坏文件保留原样并在错误信息里给出路径 |
+
+### 写一致性与容错
+
+- 同一宿主内所有写入排在同一条队列上：“去重 / 版本检查 → 单条提交 → 索引更新”串行执行；提交成功后才更新内存与索引。
+- JSON / Markdown 后端没有跨进程写锁，约定每个可写数据根由一个宿主独占。
+- 存储写失败返回 `STORE_ERROR`，内存中不会留下幽灵记录；一个损坏的记录文件被移出并计一条警告，其余记录照常加载。
+
+### 生命周期与治理
 
 - **TTL**：过期记录在所有读路径立即不可见，但仍占位，直到被容量回收。
-- **容量**：达到 `maxRecordsPerScope` 时，`safe` 策略按“过期 → 作废 → 超龄 scratch”顺序回收；没有可回收对象时返回 `CAPACITY_REACHED` 并指向 `memory_list` / `memory_forget`，不会静默删掉有效事实。
+- **容量**：达到 `maxRecordsPerScope` 时，`safe` 策略按“过期 → 作废 → 超龄 scratch”回收；没有可回收对象时返回 `CAPACITY_REACHED`，不会静默删除有效事实。
 - **去重**：同分区、同类型、同规范化正文直接返回既有记录；正文近似（字符二元组 Jaccard ≥ 阈值）只提示复核，仍然各自保存。
 - **作废**：`memory_forget({mode:"invalidate"})` 或 `memory_update({invalidate:true})` 保留记录用于审计，但从所有读路径消失；`memory_list({includeInvalidated:true})` 可查看。
-- **审计**：内存环形缓冲（默认 500 条），可选追加 JSONL。条目只含动作、时间、来源、id、版本、结果，**不含正文**。
+- **审计**：内存环形缓冲（默认 500 条），可选追加 JSONL；条目只含动作、时间、来源、id、版本、结果，**不含正文**。
 
 ## 可选增强
 
@@ -286,7 +395,7 @@ npm run score-decay   # 上表：16 题回放 + 标定语料，一次跑完
 
 ### 内置向量通道（OpenAI 兼容）
 
-填 `vector.baseUrl` 就会启用内置 provider，不需要额外安装包；`vector.provider` 只在没有 `baseUrl` 时生效。密钥三选一，优先级 **设置页的 `apiKey` > `apiKeyFile` > `apiKeyEnv`**：
+设置 `vector.enabled: true` 并填 `vector.baseUrl` 就会启用内置 provider，不需要额外安装包；`vector.provider` 只在没有 `baseUrl` 时生效。密钥三选一，优先级 **设置页的 `apiKey` > `apiKeyFile` > `apiKeyEnv`**：
 
 - 设置页的 `apiKey`：最省事，输入框掩码、设置接口不回传明文，但值会随配置写进 profile 补丁（本机明文）。
 - `apiKeyFile`：把 token 写进一个文件，配置里只留路径，适合桌面快捷方式启动、环境变量带不进来的情况。
@@ -305,19 +414,23 @@ vector:
   injectTimeoutMs: 6000
   concurrency: 5
   minScore: 0.45
+  minScoreInject: 0.6
   maxCandidates: 200
 ```
 
-先验证连通性，再重启 DSH：
+先验证连通性，再重载插件：
 
 ```powershell
 $env:DSHMEM_EMBEDDING_KEY = '...'; npm run check:embedding
 # 或 node scripts/check-embedding.mjs --key-file ~/.dsh/embedding.key
 ```
 
-- **代价**：一次冷召回最多把 `maxCandidates` 条记忆正文和查询一起发给端点（200 条约 6k tokens，`text-embedding-3-small` 的成本可忽略）；向量按“provider + 维度 + 正文指纹”缓存在进程内，之后每次只嵌入查询本身。网络失败、401 或超时都会静默退回词法通道，主链路不受影响。
+- **代价**：一次冷召回最多把 `maxCandidates` 条记忆正文和查询一起发给端点（200 条约 6k tokens，`text-embedding-3-small` 的成本可忽略）；向量按“provider + 维度 + 正文指纹”缓存在进程内，之后每次只嵌入查询本身。
+- **失败处理**：网络失败、401 或超时静默退回词法通道；自动注入超时只影响当前轮，后台嵌入会继续并回填缓存。诊断 `vector-degraded` 随 `view` 返回。
 - **隐私**：启用后记忆正文与用户查询会发到该端点；默认关闭时插件自身不发起任何网络请求。
-- **融合**：向量与词法各自排名后走 RRF，不会因为向量命中就绕开阈值或 token 预算。
+- **融合**：向量与词法各自排名后走 RRF；不会因为向量命中就绕开阈值或 token 预算。
+
+自定义向量 provider 模块：
 
 ```js
 // vector-provider.mjs
@@ -330,6 +443,8 @@ export default {
 }
 ```
 
+### LLM 蒸馏
+
 ```js
 // distill-provider.mjs
 export default {
@@ -341,140 +456,147 @@ export default {
 }
 ```
 
-蒸馏默认只写 `session` 作用域，`agent/turn-stopping` 只做入队（有界队列，满则丢弃并计数），抽取在自有截止时间内完成；候选的 `evidence` 必须能在本轮原文中找到，否则丢弃。开启 `distill.allowPromotion` 后，provider 才能把带证据的候选显式晋升到 project/global，默认关闭。
+蒸馏在 `agent/turn-stopping` 只做入队（有界队列，满则丢弃并计数），抽取在自有截止时间内完成；候选的 `evidence` 必须能在本轮原文中找到，否则丢弃。默认只写 `session` 作用域；开启 `distill.allowPromotion` 后，provider 才能把带证据的候选显式晋升到 project / global。没有配置 provider 时不存在任何隐式写入。
 
-向量通道按“provider + 维度 + 正文指纹”缓存向量，每次只为最近更新的至多 `maxCandidates` 条记录补算，超时即降级。关闭两项增强时，插件自身不发起任何网络或模型请求。
+### 重复失败观察
 
-## 项目结构
+`observe.toolErrors: true` 后，同一工具同一错误重复 `threshold` 次会在下一次 pre-step 注入一条提醒（来源 `dshmem-observer`），不会自动写记忆。
 
+## 开发、测试与发布
+
+### 环境与依赖
+
+- Node：项目 `engines.node >=22.19.0`；本地开发与 CI 推荐 Node 24（DSH 0.3.0 CLI 要求 `^24.22.3 || >=26.13.1`）。
+- 宿主测试需要已安装的 DSH 运行时环境变量 `DSH_NODE_EXECUTABLE` 与 `DSH_INSTALL_DIR`；缺少时 `npm run test:host` 自动跳过，`npm run test:host:strict` 会失败。
+- 依赖只装在项目内（`node_modules`）；宿主包是可选 peer 依赖，由 DSH 在运行时提供。
+
+### 常用命令
+
+```powershell
+npm run typecheck    # 类型检查（tsc --noEmit）
+npm run build        # 输出 dist/（noEmitOnError，失败不写半成品）
+npm test             # 构建 + 125 个核心测试 + 20 个宿主测试（有 DSH 环境时运行）
+npm run verify       # 类型检查 + 核心测试（不需要本机安装 DSH）
+npm run test:unit    # 只跑核心测试（普通 node）
+npm run test:host    # 只跑宿主测试（缺少 DSH 环境时跳过）
+npm run test:host:strict # 宿主测试严格模式（缺少环境即失败）
+npm run package      # 构建并生成 release/ 离线包与校验和
+npm run audit:memory         # 只读体检当前记忆库
+npm run audit:memory:strict  # 发布前检查重复、过期和旧事实
+npm run benchmark            # 自造语料离线回放
+npm run profile-budget -- --records 5000 --queries 200   # 合成大语料分层预算实验
+npm run score-decay          # scoreDecay 标定：16 题回放 + 标定语料
+npm run check:embedding      # 向量端点连通性检查
 ```
+
+### 测试
+
+- **125 项核心测试**（`test/*.test.mjs`）：配置归一化、检索与打分、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
+- **20 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用五个工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
+- **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（`dsh-engram` / `dsh-engram#dshmem` 及旧别名）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退。
+
+### 打包与发布
+
+```powershell
+npm run package
+# 等价于：npm run build && node scripts/package.mjs
+```
+
+输出到 `release/`（已在 `.gitignore` 中忽略，不提交到仓库）：
+
+| 文件 | 说明 |
+|---|---|
+| `dsh-engram-0.4.0.tgz` | `npm pack` 生成的 tarball，可直接作为插件安装 spec |
+| `dsh-engram-0.4.0.zip` | 同一棵树，根目录 `dsh-engram-0.4.0/`；解压后本地目录安装；由脚本写入并逐条 CRC 回读校验 |
+| `SHA256SUMS.txt` | 两个归档的 SHA-256 校验和 |
+| `RELEASE_NOTES.md` | 当前版本 CHANGELOG 段落 + 安装说明 |
+
+`scripts/package.mjs` 会校验必须存在的运行时条目（`dist/index.js`、`client/client.js`、`cordis.patch.yml`、locale、icon 等），并确认 tarball 不包含 `src/` 或 `test/`。
+
+仓库已纳入 `dist/` 构建产物，可以直接从 GitHub 仓库安装；发布包只包含 `dist/`、`client/` 等运行时文件，不包含 `src/` 与 `test/`。GitHub Actions：
+
+- **CI**（`.github/workflows/ci.yml`）：Ubuntu + Windows，Node 24；`npm ci` → 类型检查 → 构建 → 校验已提交 `dist/` 与源码一致 → 核心测试 → 宿主测试（无 DSH 环境时跳过）。
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` 标签时执行 `npm run verify`、构建、校验 `dist/`、运行打包脚本，并创建 GitHub Release 上传 `*.tgz`、`*.zip`、`SHA256SUMS.txt`，正文取 `RELEASE_NOTES.md`。
+
+### 仓库结构
+
+```text
 src/
   index.ts            插件入口：配置、存储、服务、工具、钩子、卸载
   config.ts           配置接口、默认值与归一化（纯函数，可在无宿主环境测试）
-  config-schema.ts    schemastery 配置声明（设置页/加载器校验）
+  config-schema.ts    schemastery 配置声明（设置页 / 加载器校验）
   host/
     types.ts          只声明本插件用到的宿主结构
-    contracts.d.ts    @deepseek-ai/* 的环境类型声明
-    identity.ts       会话/项目身份解析与缓存
+    contracts.d.ts    @deepseek-ai/* 的环境类型声明（按 DSH 0.3.0-rc.2 校对）
+    identity.ts       会话 / 项目身份解析与缓存
     prestep.ts        自动召回决策（纯逻辑，可单测）
     runtime.ts        工具注册、钩子、会话状态、失败观察、卸载
   memory/
     record.ts         原子记录 schema、指纹、别名与 ID
     scope.ts          分区、可见域、项目根探测
-    service.ts        remember/recall/update/forget/list 与写队列
+    service.ts        remember / recall / update / forget / list 与写队列
     cursor.ts         列表游标
     errors.ts         稳定错误码
   search/
-    tokenize.ts       NFKC/大小写、CJK n-gram、标识符、二元组
+    tokenize.ts       NFKC / 大小写、CJK n-gram、标识符、二元组
     index.ts          分区倒排索引与打分
     rank.ts           RRF 融合、同分规则、Jaccard
-    budget.ts         token 估算、分层预算装包、分档渲染与披露（0.3.0：视图级预算）
+    budget.ts         token 估算、分层预算装包、分档渲染与披露
   context/
     block.ts          注入块渲染（全文 + 摘要两档）与预算调用
-    view.ts           不可变上下文视图：id 摘要、层、诊断、预算（0.3.0 新增）
-  storage/            记录存储接口、存储域后端、JSON 回退、选择逻辑
+    view.ts           不可变上下文视图：id 摘要、层、诊断、预算
+  storage/            记录存储接口、存储域后端、Markdown / JSON 后端、选择逻辑
   governance/         容量回收、审计
   providers/          provider 契约、懒加载、向量通道、蒸馏、有界队列
   tools/definitions.ts 五个工具的定义与渲染
+client/client.js      浏览器半边：配置卡 + 回合尾部记忆视图（模块 id = dsh-engram）
+locale/               en / zh 显示元信息
+cordis.patch.yml      插件行插入（id: dshmem，name: dsh-engram）
+dist/                 构建产物（仓库纳入，供 GitHub 直接安装）
 test/
-  *.test.mjs          核心测试与回归门禁（node:test，无需宿主）
-  host/               宿主契约与插件行为测试（Electron 运行时 + 解析钩子）
-  calibration/        自造语料（bank/queries/profile-mix）
+  *.test.mjs          125 项核心测试（含 manifest 守卫）
+  host/               20 项宿主契约与插件行为测试
+  calibration/        自造语料（bank / queries / profile-mix）
 scripts/
-  benchmark.mjs       自造语料离线回放（单跳/多跳/时序/负例）
-  profile-budget.mjs  合成大语料的分层预算实验（稳定层 vs 共享预算）
-  score-decay.mjs     scoreDecay 标定（16 题回放 + 标定语料）
+  benchmark.mjs       自造语料离线回放（单跳 / 多跳 / 时序 / 负例）
+  profile-budget.mjs  合成大语料分层预算实验
+  score-decay.mjs     scoreDecay 标定
   audit-memory.mjs    记忆库只读体检与发布前检查
   run-host-tests.mjs  用 DSH 自带 Electron 运行时跑宿主测试
   package.mjs         生成 release 离线包（tgz + zip + SHA256SUMS + RELEASE_NOTES）
   longmem-batch.mjs   LongMemEval 批量检索评测
+  check-embedding.mjs 向量端点连通性检查
+.github/workflows/    CI 与 Release 流水线
 ```
 
-## 开发与测试
+### 设计取舍
 
-依赖只装在项目内（`node_modules`），不写全局。
-
-```powershell
-npm run typecheck   # 类型检查
-npm run build       # 输出 dist/
-npm test            # 构建 + 125 个核心测试 + 20 个宿主测试（有真实 runtime 时执行，否则宿主测试跳过）
-npm run verify      # 类型检查 + 核心测试（不需要本机安装 DSH）
-npm run package     # 构建并生成 release/ 下的离线包与校验和
-npm run test:unit   # 只跑核心测试（普通 node）
-npm run test:host   # 只跑宿主测试（使用 DSH 自带 Electron 运行时）
-npm run audit:memory       # 只读体检当前 profile 的记忆库
-npm run audit:memory:strict # 发布前检查重复、过期和旧事实
-npm run benchmark   # 自造语料离线回放
-npm run profile-budget -- --records 5000 --queries 200   # 合成大语料的分层预算实验
-npm run score-decay   # scoreDecay 标定：16 题回放 + 标定语料
-```
-
-宿主测试通过 `test/host/bootstrap.mjs` 的解析钩子，直接从已安装的 DSH 读取真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`，因此工具 schema、输出值、消息来源、存储域声明与 `engines.dsh` 兼容范围都由宿主实现校验。其中 `runtime.test.mjs` 会启动一个真实的 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），把插件按 profile 的方式挂载进去，经真实工具注册表调用五个工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘。缺少 `DSH_NODE_EXECUTABLE` / `DSH_INSTALL_DIR` 时这些测试自动跳过。
-
-## 已核验行为
-
-以下结论来自 `npm test`（核心 + 宿主测试，全绿）与实际运行标定，不是设计推演：
-
-| 场景 | 证据 |
-|---|---|
-| 真实宿主激活 | 重启后在活宿主里调用 `memory_remember`/`memory_recall`/`memory_list` 成功，记录落到 `~/.dsh/storages/dshmem/records/<id>.json` |
-| 跨项目不串读 | 项目 A 的记录在项目 B 的召回结果为 0；按 id 修正返回 `NOT_FOUND` |
-| global 跨项目可见 | 另一个项目的会话可召回 `scope: global` 的记录 |
-| session 不落盘 | 会话销毁后 `memory_list` 为 0；JSON 存储在会话写入后仍为空 |
-| 并发修正 | 用旧 `rev` 再修正返回 `REV_CONFLICT`，新正文立刻替换旧索引项 |
-| 删除后不可找回 | 删除后召回为 0，重复删除返回 `absent`，重建索引（重开存储）也不会复活 |
-| 预算严格性 | 40 tokens 预算下返回条数减少且 `usage.tokens <= 40`；0 预算不产生任何块；有丢弃时块末出现披露行且总 token 仍不超预算 |
-| 视图信封 | 同一查询连续两次召回得到相同 `view.id`；正文、预算、`id@rev` 任一变化都会换 id；`view.budget` 与 `usage` 一致 |
-| 分档渲染 | 预算装不下整条时出现摘要行，`hits[].stub === true`，摘要仍带 `id@rev` 以便继续读取 |
-| 降级可见 | 向量通道抛错时 `view.diagnostics` 含 `vector-degraded`，词法结果仍完整返回 |
-| 码点安全 | 含 emoji 的长正文被截断后仍是合法 UTF-8，不会出现孤立代理对 |
-| 分层预算 | `profileTokens>0` 时 `view.layers` 为 `profile` + `recall`，稳定层先渲染、主召回拿剩余；`profileTokens=0` 时合回单层；稳定层被额度裁掉时出现 `profile-budget-capped` |
-| 大语料 | 5,000 条合成语料、512 预算下，钉住稳定层把目标命中率从 35.5% 提到 100% 且平均 token 418→233；LongMemEval-S 50 题指标不回退 |
-| 设置卡 | 浏览器配置卡渲染 `profileTokens`、`firstHitChars`、`firstHitRatio`、`stubChars`、`discloseTruncation`、`scoreDecay`、`tokenCalibration` 七个旋钮，标签走 locale |
-| 回合视图 | 注入消息 `source.view` 带 id/limit/used/layers/diagnostics；turn-tail 组件从 `view` 或会话事件读取并渲染一行，无数据时返回 `null` |
-| scoreDecay 标定 | 0/0.4/0.5/0.6 均为 13/16、可达召回 24/46、误注入不变；0.8 降到 10/16，因此默认保持 0 |
-| DSH 0.3.0 适配 | 安装的 DSH 0.3.0-rc.2 下 20 项宿主测试全绿：真实 Cordis 组合（`tool-registry-native` + `session-data-persisted` + `session-projection` + `system-prompt` + `tools`）可激活、调用五工具、触发 pre-step；`evaluatePluginCompatibility` 接受当前 manifest |
-| 客户端 0.3.0 兼容 | 模块 id = 包名 `dsh-engram`；配置槽覆盖 `dsh-engram` / `dsh-engram#dshmem` 与旧别名 `dshmem`；turn-tail 覆盖 `useChat` 读取当前 Turn 的 `context` 节点及 legacy 回退 |
-| 离线包 | `npm run package` 生成 tgz（npm pack）+ zip（逐条 CRC 校验）+ `SHA256SUMS.txt` + `RELEASE_NOTES.md`，并校验归档只含运行时产物与清单 |
-| 自动注入去重 | 同一用户消息提交前重试只注入一次；提交后不再注入；工具步骤与被拒步骤为 0 块 |
-| 只读模式 | 写工具返回 `READ_ONLY`，recall/list 正常 |
-| 故障注入 | 存储写失败返回 `STORE_ERROR` 且内存无幽灵记录；损坏的 JSON 文件保留原文并报路径 |
-| 默认可选调用 | 未配置 provider 时不加载向量/蒸馏模块，激活日志 `vector=off, distill=off` |
-| 真实宿主组合 | 真实 Cordis 组合中五个工具可见、可执行，pre-step 注入生效，域内 `dshmem/records/*.json` 生成与删除 |
-| 阈值回归 | 0.28 下词法可达召回 ≥45%、同项目误注入 ≤2/25、寒暄 0、每次注入 tokens ≤512 |
-
-## 与实施方案的差异
-
-| 项 | 方案 | 实现 | 原因 |
-|---|---|---|---|
-| 记录 id | UUID | `m` + 10 位 base36（11 字符） | 注入块里每条引用只占约 3 tokens；冲突时重试，风险可忽略 |
-| 词法打分 | Dice 系数 | IDF 加权覆盖率 + 子线性压缩 + 精确加成 | 长问句里的虚词不会稀释相关性；标定显示其排名质量优于 BM25、饱和证据等候选（AUC 0.915 vs 0.85–0.88） |
-| 自动召回阈值 | 初始 0.28 | 保留 0.28 | 用真实会话数据标定后确认：0.24 只多 4pp 召回却会多一条误导注入，0.32 召回掉到 30% |
-| 作废标记 | 仅在 `forget` 中删除 | 增加 `invalidatedAt`、`mode:"invalidate"` | 满足“作废标记”需求，同时保留审计痕迹 |
-| 自动写入 | `autoSave` 开关 | 仅由蒸馏 provider 写入 `session` 作用域 | 没有 provider 时不存在任何隐式写入，避免污染记忆库 |
-| 项目索引 | 持久化倒排索引 | 常驻内存、按分区懒建 | 标定实测 10k 条冷建 319 ms、热召回 p95 26 ms，够用 |
-| 正文渲染 | 单一路径 | 注入块 280 字符、显式召回最长 1000 字符；放不下时先降级为摘要行（0.3.0），再截断。
-| 文本规范化 | 统一 NFKC | 存储与渲染保留原文（含中文标点），只在匹配与指纹时 NFKC | NFKC 会把“，：”改成 ASCII，改变用户写下的内容；匹配仍需宽度不敏感 |
-| 详情页 | 独立文档 | 不声明 `meta.detail`，功能与用法写在插件描述与 README | 宿主规范要求 `meta.detail` 只放单张功能图；纯文字说明走 README 回退 |
-| 勾子去重 | 快照来源标记 | 用户消息 id + 提交后确认 | 与宿主消息身份一致；被拒绝的步骤不会吞掉后续召回 |
-
-## 评测与限制
-
-`npm run benchmark` 是 LOCOMO 式的离线回放（25 条记忆 / 16 题：单跳、多跳、时序、负例）：纯词法 13/16，词法 + 向量 14/16，单跳 3/6 → 4/6，多跳与时序全中，负例零注入；向量把无关提问误判的下限实测在余弦 0.41，因此 `vector.minScore` 定为 0.45。
+- **记录 id**：`m` + 10 位 base36（11 字符），注入块里每条引用只占约 3 tokens；冲突时重试，风险可忽略。
+- **词法打分**：IDF 加权覆盖率 + 子线性压缩 + 精确加成；标定中其排名质量优于 BM25、Dice 等候选（AUC 0.915 vs 0.85–0.88）。
+- **文本规范化**：存储与渲染保留原文（含中文标点），只在匹配与指纹时做 NFKC；否则“，：”会被改成 ASCII。
+- **索引**：常驻内存、按分区懒建；10,000 条时冷建索引约 300 ms、热召回 p95 约 22–26 ms，索引常驻堆约 50 MB，足够当前规模。
+- **写入**：只有配置并成功加载蒸馏 provider 才存在自动写入；默认配置下没有任何隐式写入。
+- **详情页**：不声明 `meta.detail`，功能与用法写在插件描述与 README 回退中。
 
 ## 已知限制
 
-- 默认词法通道的自动召回覆盖“与记忆共享稀有词/标识符”的追问约 52%；同义改写（如“夜间配色” ↔ “深色主题”）只能靠可选向量 provider，标定中这类正样本占 16%。
-- 启用向量通道后，首次召回要嵌入至多 200 条记忆正文，冷启动多几百毫秒到数秒；之后命中进程内缓存，只嵌入查询。端点不可用时自动退回词法，不会阻塞对话。
+- 默认词法通道的自动召回覆盖“与记忆共享稀有词 / 标识符”的追问约 52%；同义改写（如“夜间配色” ↔ “深色主题”）只能靠可选向量 provider，标定中这类正样本占 16%。
+- 证据会话召回已达 96%，但答案轮次覆盖仍受限：失败题中约 11/12 的答案轮次就在已命中会话内却没有进入上下文；当前版本尚未实现会话窗口展开（计划中的 `sessionWindow`），多会话 / 时序组合题与偏好类语义缺口也依赖后续迭代与向量通道。
+- 启用向量通道后，首次召回最多嵌入 200 条记忆正文，冷启动多几百毫秒到数秒；之后命中进程内缓存，只嵌入查询。端点不可用时自动退回词法，不阻塞对话。
 - 单字中文查询不做 n-gram 扩展，仅接受标签或原文子串命中，避免召回噪声。
-- JSON 回退存储每次写入重写整文件，适合 ≤ 2000 条的分区；更大规模应使用存储域或 SQLite 后端。
-- 10,000 条时热召回 p95 约 25 ms、索引常驻堆约 50 MB；再大应改为倒排候选集 + 存储域/SQLite，而不是全分区扫描。
-- 自动注入块中单条正文超过 280 字符会省略（首条按 `firstHitChars` 放宽）；放不下时先降级为一行摘要，需要完整原文时调用 `memory_recall`。
-- `firstHitChars`（字符）与 `injectTokens`（token）是两套单位：默认 900 字符 / 512 tokens 下，中文首条实际在约 500 字符处就被预算截断，900 只在英文或更大预算下生效。实测把 `injectTokens` 提到 1024 才能让 949 字长记忆末尾的答案进入注入（详见「上下文视图与预算 v2」的实测表）；这是 0.3.0 明确写出的既有张力，不是回归。
+- JSON 回退存储每次写入重写整文件，适合 ≤2000 条的分区；Markdown 后端每次写入一条文件。更大规模建议使用存储域后端。
+- 10,000 条时热召回 p95 约 25 ms、索引常驻堆约 50 MB；再大应改为倒排候选集 + 存储域 / SQLite，而不是全分区扫描。
+- 自动注入中非首条正文超过 280 码点会被截断（首条按 `firstHitChars` 放宽）；需要完整原文时调用 `memory_recall`。
+- `firstHitChars`（字符）与 `injectTokens`（token）是两套单位：默认 900 字符 / 512 tokens 下，中文首条实际在约 500 字处就被预算截断；要提高长回答的答案覆盖需提高 `injectTokens`。
 - 预算只约束本插件渲染出的块，不含宿主消息封装开销；`usage.tokens` 是估算值，不是分词器实测值。
 - 会话级记忆不落盘；宿主的对话历史保留策略与插件存储生命周期是两件事。
 - 自动注入的预算只约束本插件贡献的块，不包含宿主已有对话。
-- 插件自身的 LLM 蒸馏与向量调用只在你显式配置 provider 后发生；默认配置下网络与模型调用为 0。
+- 插件自身的 LLM 蒸馏与向量调用只在显式配置 provider 后发生；默认配置下网络与模型调用为 0。
 
+## 许可与链接
 
-
+- 许可证：[MIT](LICENSE)
+- 变更记录：[CHANGELOG.md](CHANGELOG.md)
+- 源码仓库：<https://github.com/Wanaki-Ame/DSHMem-engram>
+- 问题反馈：<https://github.com/Wanaki-Ame/DSHMem-engram/issues>
+- 发布包：<https://github.com/Wanaki-Ame/DSHMem-engram/releases>

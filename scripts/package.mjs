@@ -62,13 +62,27 @@ rmSync(join(outDir, `${tag}.zip`), { force: true })
 
 // ---- 1. npm pack: the canonical installable tarball -------------------------
 const npmCli = process.env.npm_execpath
+const packArgs = ['pack', '--json', '--pack-destination', outDir]
+let packCommand = process.execPath
+let packCommandArgs = [npmCli, ...packArgs]
+let packOptions = {}
 if (npmCli === undefined || npmCli === '' || !existsSync(npmCli)) {
-  fail('npm_execpath is not available; run this script through `npm run package`')
+  // Direct `node scripts/package.mjs` invocation: use npm from PATH. Windows
+  // ships npm as npm.cmd, which needs a shell; quote paths that may have spaces.
+  if (process.platform === 'win32') {
+    const quoted = packArgs.map(arg => (/[\s"]/u.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg)).join(' ')
+    packCommand = `npm ${quoted}`
+    packCommandArgs = []
+    packOptions = { shell: true }
+  } else {
+    packCommand = 'npm'
+    packCommandArgs = packArgs
+  }
 }
 const packed = spawnSync(
-  process.execPath,
-  [npmCli, 'pack', '--json', '--pack-destination', outDir],
-  { cwd: root, encoding: 'utf8' },
+  packCommand,
+  packCommandArgs,
+  { cwd: root, encoding: 'utf8', ...packOptions },
 )
 if (packed.status !== 0) fail(`npm pack failed:\n${packed.stdout}\n${packed.stderr}`)
 let report

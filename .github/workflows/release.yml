@@ -32,7 +32,7 @@ jobs:
         run: git diff --exit-code -- dist
 
       - name: Build release assets
-        run: node scripts/package.mjs --out release
+        run: npm run package -- --out release
 
       - name: Publish GitHub Release
         env:

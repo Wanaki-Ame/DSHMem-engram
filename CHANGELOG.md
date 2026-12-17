@@ -2,6 +2,27 @@
 
 本文件记录 Engram（原 DSHMem）的版本变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [0.4.0] - 2026-12-17
+
+### 适配 DSH 0.3.0（含 0.3.0-rc.2）
+
+- **宿主测试与工具注册表**：安装的 DSH 0.3.0 已将 `@deepseek-ai/dsh-tool-executor-native` 更名为 `@deepseek-ai/dsh-tool-registry-native`（根工具注册表），`ctx.tools.schemas()` 移除。真实 Cordis 组合测试改挂 `dsh-tool-registry-native`，并补齐 `dsh-session-data-persisted` + `dsh-session-projection` 依赖链（0.3.0 的 `SystemPrompt` 注入 `sessionProjections`，`ToolsService` 注入 `systemPrompt`）；工具清单改从 `ctx.tools.getAll()` 读取。新增宿主测试：用安装内 DSH 自带的 `evaluatePluginCompatibility` 验证 `engines.dsh` 接受当前运行版本。
+- **客户端模块 id**：`client/client.js` 的 `__ModuleLoader__.load({ id })` 由 `dshmem` 改为包名 `dsh-engram`。DSH 0.3.0 的 `client-modules` 按包名标识浏览器 bundle，id 不匹配会让客户端半边整包加载失败。
+- **配置卡片槽位**：`plugins.bundle.config` / `plugins.row.config` 的注册键改为以包名为准（`dsh-engram`、`dsh-engram#dshmem`），同时保留旧别名键 `dshmem`、`dshmem#dshmem`，兼容按旧依赖别名安装的 profile。卡片优先使用 0.3.0 槽位传入的 `ConfigPageForm`（`props.form`），拿不到时回退到插件自己的 `ctx.configForms.get('dshmem')`。
+- **回合视图**：`conversation.chat.turnTail` 在 0.3.0 的 owner props 只有 `{ turn, seq, openFile }`，记忆视图改为通过标准 prop `useChat` 从当前 Turn 的对话节点里读取（注入消息在 Chat 里是 `context` 节点，`source.view` 保留不变）；Turn 索引尚未加载时回退扫描 `snapshot.legacy.nodes`，旧版 props 形态继续兼容。
+- **版本声明**：`engines.dsh` 改为 `>=0.2.2-rc.2 <0.4.0-0`（DSH 的兼容检查启用 `includePrerelease`，该范围覆盖 0.3.0-rc.2 及 0.3.x 正式版）；三个宿主 peer 依赖同步该范围并标记为 `optional`，安装插件时不再自动拉取旧版宿主包。
+- **存储域声明**：`DOMAIN_SPEC` 改为本地字面量（与宿主 `defineDomain` 校验同形），去掉模块顶层对 `@deepseek-ai/dsh-storage-domain` 的静态导入；`openRecordStore` 的 JSON 回退路径因此可在普通 Node 下直接测试，宿主契约测试仍用真实 `defineDomain` 验证接受。运行时真实组合（domain 后端落盘/删除）保持通过。
+- **文档与元信息**：README 宿主联调基线更新为 0.3.0-rc.2；locale 元信息标题由 DSHMem 改为 Engram。
+
+### 工程化
+
+- **用户端打包**：新增 `scripts/package.mjs`（`npm run package`）生成 `release/dsh-engram-<version>.tgz`（npm pack，可直接作为插件安装 spec）、`release/dsh-engram-<version>.zip`（同树、根目录 `dsh-engram-<version>/`，解压后本地目录安装）、`SHA256SUMS.txt` 与 `RELEASE_NOTES.md`；打包时校验运行时入口清单与 ZIP 中央目录的逐条 CRC。
+- **仓库可直接安装**：仓库纳入构建产物 `dist/`（不再忽略），从 GitHub 仓库地址安装无需在用户机器上构建。
+- **CI / 发布**：新增 `.github/workflows/ci.yml`（Node 24，类型检查 + 构建产物一致性检查 + 单元测试）与 `.github/workflows/release.yml`（推送 `v*` 标签时构建、打包并创建 GitHub Release 上传归档与校验和）。
+- **测试**：新增 `test/manifest.test.mjs`（manifest 导出、`files`、engines、补丁行、locale 元信息）与客户端 0.3.0 形态测试（模块 id、槽位键、owner form、`useChat` turn-tail），更新宿主测试。核心测试 120 → 125，宿主测试 19 → 20。
+- `tsconfig.json` 增加 `noEmitOnError`，编译失败不再写入半成品 `dist/`。
+- 清理开发依赖：宿主 peer 设为可选后，干净安装只剩 `zod`、`typescript`、`@types/node` 及其传递依赖；`package-lock.json` 重新生成。
+
 ## [0.3.0] - 2026-12-01
 
 ### 变更（不兼容）
@@ -79,6 +100,5 @@
 ## [0.1.0] - 2026-11-23
 
 首个可用版本：五个记忆工具、词法 n-gram 召回 + RRF、token 预算注入、作用域与版本治理、TTL/容量回收、审计与观测、可选向量与 LLM 蒸馏 provider。
-
 
 

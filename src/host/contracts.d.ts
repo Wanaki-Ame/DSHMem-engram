@@ -2,8 +2,9 @@
  * Ambient declarations for the host modules this plugin imports at runtime.
  *
  * Only the members actually used are declared, with the shapes verified against
- * DSH `0.2.2-rc.3` sources. The runtime modules come from the DSH installation
- * through the host's package routing, so nothing here is bundled.
+ * DSH `0.3.0-rc.2` sources (and kept compatible with `0.2.2-rc.2`+). The runtime
+ * modules come from the DSH installation through the host's package routing, so
+ * nothing here is bundled.
  */
 
 declare module '@deepseek-ai/dsh-tools' {

@@ -6,18 +6,23 @@
  * @module dshmem/storage/domain-store
  */
 
-import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { compactRecord, memoryRecordSchema } from '../memory/record.js'
 import type { MemoryRecord } from '../memory/record.js'
 import type {
+  StorageDomainSpec,
   StorageDomainFacilityLike,
   StorageDomainLike,
   StorageTableLike,
 } from '../host/types.js'
 import type { RecordStore } from './store.js'
 
-/** The one domain this plugin owns. `per-record` keeps each write to one document. */
-export const DOMAIN_SPEC = defineDomain({
+/**
+ * The one domain this plugin owns. `per-record` keeps each write to one
+ * document. The literal matches what host `defineDomain` validates (the host
+ * test accepts it through the real helper), but building it without importing
+ * the host package keeps the fallback path loadable in a plain Node test.
+ */
+export const DOMAIN_SPEC: StorageDomainSpec = {
   name: 'dshmem',
   version: 1,
   layout: 'per-record',
@@ -25,9 +30,9 @@ export const DOMAIN_SPEC = defineDomain({
   // the backend moves it aside and logs the cause.
   invalidRecords: 'backup-and-skip',
   tables: {
-    records: domainTable<string, MemoryRecord>(memoryRecordSchema),
+    records: { valueSchema: memoryRecordSchema },
   },
-})
+}
 
 /** Storage-domain backend for memory records. */
 export class DomainStore implements RecordStore {

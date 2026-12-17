@@ -1,10 +1,18 @@
 {
   "name": "dsh-engram",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Engram: auditable long-term memory for DeepSeek Harness. View-level context budgeting, two-tier rendering, degradation diagnostics, n-gram recall with optional vector fusion, pluggable providers.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Wanaki-Ame/DSHMem-engram.git"
+  },
+  "homepage": "https://github.com/Wanaki-Ame/DSHMem-engram#readme",
+  "bugs": {
+    "url": "https://github.com/Wanaki-Ame/DSHMem-engram/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
@@ -18,7 +26,7 @@
   ],
   "engines": {
     "node": ">=22.19.0",
-    "dsh": ">=0.2.2-rc.2"
+    "dsh": ">=0.2.2-rc.2 <0.4.0-0"
   },
   "exports": {
     ".": "./dist/index.js",
@@ -33,7 +41,9 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
@@ -51,6 +61,8 @@
     "test:unit": "node --test \"test/*.test.mjs\"",
     "test:host": "node scripts/run-host-tests.mjs",
     "test:host:strict": "node scripts/run-host-tests.mjs --strict",
+    "verify": "npm run typecheck && npm run test:unit",
+    "package": "npm run build && node scripts/package.mjs",
     "benchmark": "node scripts/benchmark.mjs",
     "profile-budget": "node scripts/profile-budget.mjs",
     "score-decay": "node scripts/score-decay.mjs",
@@ -63,13 +75,27 @@
     "zod": "^4.6.6"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.2",
-    "@deepseek-ai/dsh-storage-domain": ">=0.2.2-rc.2",
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.2",
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-storage-domain": ">=0.2.2-rc.2 <0.4.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.2 <0.4.0-0",
     "@deepseek-ai/schemastery": "^3.19.0"
   },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-storage-domain": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "@types/node": "^22.15.0",
+    "@types/node": "^24.0.0",
     "typescript": "^5.9.2"
   }
 }

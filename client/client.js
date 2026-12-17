@@ -5,12 +5,15 @@
 // module-table `require`, so only shell-externalized modules may be imported
 // (react / react/jsx-runtime are in the static table).
 //
+// DSH 0.3.0 identifies a client bundle by its package name: the module id must
+// equal `package.json`'s name (dsh-engram), not the internal row id (dshmem).
+//
 // One card on the Engram bundle page (Plugins → Engram → 配置) edits the same
 // settings namespace the host plugin registers, through the shell's
 // `configForms` service. Secret fields are write-only: the form receives
 // `vector.apiKey` only as "set / not set", never as text.
 window.__ModuleLoader__.load({
-  id: 'dshmem',
+  id: 'dsh-engram',
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
@@ -18,7 +21,10 @@ window.__ModuleLoader__.load({
 
     var react = require('react');
 
+    // Settings namespace / plugin row id (stable across the 0.3.0 rename).
     var NS = 'dshmem';
+    // Bundle package name; DSH 0.3.0 keys bundle configuration slots by it.
+    var PKG = 'dsh-engram';
     var h = react.createElement;
 
     var zh = {
@@ -409,41 +415,134 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /** Pick the injected memory view out of one Chat context node. */
+    function viewOfChatNode(node) {
+      if (node === null || typeof node !== 'object') return null;
+      const data = node.data !== null && typeof node.data === 'object' ? node.data : node;
+      const source = data.source;
+      if (source === null || typeof source !== 'object') return null;
+      if (source.kind !== 'dshmem' || source.view === undefined) return null;
+      return source.view;
+    }
+
+    /**
+     * Select the memory view for one Turn from the 0.3.0 Chat snapshot.
+     * Injected snapshots surface as Chat `context` nodes; the Turn location
+     * index gives the exact Turn first, and the legacy node list is a fallback
+     * while the location index has not loaded the Turn yet.
+     */
+    function selectChatMemoryView(snapshot, turnNumber, seq) {
+      if (snapshot === null || snapshot === undefined || typeof snapshot !== 'object') return null;
+      if (typeof turnNumber === 'number' && snapshot.locations !== undefined
+        && typeof snapshot.locations.getTurn === 'function' && snapshot.nodes !== undefined
+        && typeof snapshot.nodes.get === 'function') {
+        const keys = snapshot.locations.getTurn(turnNumber);
+        if (Array.isArray(keys)) {
+          let fromTurn = null;
+          for (const key of keys) {
+            const candidate = viewOfChatNode(snapshot.nodes.get(key));
+            if (candidate !== null) fromTurn = candidate;
+          }
+          if (fromTurn !== null) return fromTurn;
+        }
+      }
+      const legacy = snapshot.legacy !== null && typeof snapshot.legacy === 'object' ? snapshot.legacy.nodes : undefined;
+      if (Array.isArray(legacy)) {
+        let fromLegacy = null;
+        for (const node of legacy) {
+          if (node === null || typeof node !== 'object') continue;
+          if (typeof seq === 'number' && typeof node.seq === 'number' && node.seq > seq) continue;
+          const view = viewOfChatNode(node);
+          if (view !== null) fromLegacy = view;
+        }
+        if (fromLegacy !== null) return fromLegacy;
+      }
+      return null;
+    }
+
+    /** Render the one-line turn-tail summary for one view envelope. */
+    function renderMemoryView(view, translate) {
+      const summary = summarizeMemoryView(view);
+      const head = [translate('memoryView'), `${summary.records} ${translate('viewRecords')}`, `${summary.used}/${summary.limit} tokens`].join(' · ');
+      return h('div', {
+        style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', margin: '2px 0' },
+        title: summary.diagnostics.length === 0 ? translate('viewClean') : summary.diagnostics.join(', '),
+      },
+        h('span', null, head),
+        summary.diagnostics.length === 0
+          ? null
+          : h('span', { style: { color: 'var(--dsw-alias-state-warning-primary, #b45309)' } },
+            `${translate('viewDiagnostics')}: ${summary.diagnostics.join(', ')}`));
+    }
+
+    let fallbackTranslate = key => key;
+
+    /**
+     * 0.3.0 turn-tail reader. The owner supplies the Turn location and the
+     * Chat selector hook as standard props; the memory view is read from the
+     * Turn's context nodes.
+     */
+    function ChatMemoryViewTail(props) {
+      const translate = typeof props.t === 'function' ? props.t : fallbackTranslate;
+      const turnNumber = typeof props.turn === 'number'
+        ? props.turn
+        : props.turn !== null && typeof props.turn === 'object' && typeof props.turn.turn === 'number'
+          ? props.turn.turn
+          : undefined;
+      const seq = typeof props.seq === 'number' ? props.seq : undefined;
+      const view = props.useChat(snapshot => selectChatMemoryView(snapshot, turnNumber, seq));
+      if (view === null || view === undefined) return null;
+      return renderMemoryView(view, translate);
+    }
+
+    /** Resolve the owner-provided ConfigPageForm into the shape SettingsCard reads. */
+    function ownerFormSource(ownerForm) {
+      if (ownerForm === null || typeof ownerForm !== 'object') return null;
+      if (typeof ownerForm.mutate !== 'function' || ownerForm.state === null || typeof ownerForm.state !== 'object') return null;
+      return {
+        getSnapshot: () => ownerForm.state,
+        subscribe: () => () => {},
+        mutate: (ops, revision) => ownerForm.mutate(ops, revision),
+      };
+    }
+
     var inject = ['slots', 'locale', 'configForms'];
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dshmem: dictionaries');
       const t = ctx.locale.bind(NS);
-      const form = ctx.configForms.get(NS);
+      fallbackTranslate = t;
+      const ownForm = ctx.configForms.get(NS);
       const mirror = ctx.configForms.describe();
       const renderCard = (props) => {
         const translate = typeof props?.t === 'function' ? props.t : t;
         if (props?.view === 'summary') return translate('intro');
+        // DSH 0.3.0 supplies a ConfigPageForm for the row page; the bundle page
+        // has no namespace of its own, so keep the plugin-owned form fallback.
+        const form = ownerFormSource(props?.form) ?? ownForm;
         return h(SettingsCard, { t: translate, form, mirror });
       };
-      ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
-        { name: 'plugins.bundle.config', key: NS },
-        renderCard,
-      )), 'dshmem: bundle configuration card');
-      ctx.effect(() => ctx.slots.inject('plugins.row.config', () => ctx.slots.register(
-        { name: 'plugins.row.config', key: `${NS}#${NS}` },
-        renderCard,
-      )), 'dshmem: row configuration card');
+      // Configuration slots are keyed by the bundle package name in 0.3.0
+      // (`dsh-engram`); installations whose dependency alias is still `dshmem`
+      // dispatch the legacy key, so both are registered.
+      const cardKeys = [
+        { slot: 'plugins.bundle.config', key: PKG },
+        { slot: 'plugins.bundle.config', key: NS },
+        { slot: 'plugins.row.config', key: `${PKG}#${NS}` },
+        { slot: 'plugins.row.config', key: `${NS}#${NS}` },
+      ];
+      for (const entry of cardKeys) {
+        ctx.effect(() => ctx.slots.inject(entry.slot, () => ctx.slots.register(
+          { name: entry.slot, key: entry.key },
+          renderCard,
+        )), `dshmem: ${entry.slot} ${entry.key}`);
+      }
       const MemoryViewTail = props => {
         const translate = typeof props?.t === 'function' ? props.t : t;
-        const view = readMemoryView(props);
-        if (view === null) return null;
-        const summary = summarizeMemoryView(view);
-        const head = [translate('memoryView'), `${summary.records} ${translate('viewRecords')}`, `${summary.used}/${summary.limit} tokens`].join(' · ');
-        return h('div', {
-          style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', margin: '2px 0' },
-          title: summary.diagnostics.length === 0 ? translate('viewClean') : summary.diagnostics.join(', '),
-        },
-          h('span', null, head),
-          summary.diagnostics.length === 0
-            ? null
-            : h('span', { style: { color: 'var(--dsw-alias-state-warning-primary, #b45309)' } },
-              `${translate('viewDiagnostics')}: ${summary.diagnostics.join(', ')}`));
+        const direct = readMemoryView(props);
+        if (direct !== null) return renderMemoryView(direct, translate);
+        if (typeof props?.useChat === 'function') return h(ChatMemoryViewTail, { ...props, t: translate });
+        return null;
       };
       ctx.effect(() => {
         try {

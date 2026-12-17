@@ -1,12 +1,14 @@
 # Engram（dsh-engram）
 
-**DSH长期记忆插件**，面向 DeepSeek Harness（宿主联调版本 `0.2.2-rc.3`）。Engram 是"记忆痕迹"——每一次注入都是一次可回放的编译结果，而不是一段随手拼起来的检索文本。
+**DSH长期记忆插件**，面向 DeepSeek Harness（宿主联调版本 `0.3.0-rc.2`，兼容 `0.2.2-rc.2` 及以上至 `0.3.x`）。Engram 是"记忆痕迹"——每一次注入都是一次可回放的编译结果，而不是一段随手拼起来的检索文本。
 
 默认零外部服务：一份本地记录、一个 n-gram 倒排索引、一个**带视图信封的 token 预算块**。向量召回与 LLM 蒸馏是可选 provider，默认关闭，不可用时自动退回词法路径，不影响主推理链路。
 
 ## 版本
 
-当前版本 **0.3.0**，变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **0.4.0**，变更见 [CHANGELOG.md](CHANGELOG.md)。
+
+> **0.4.0 适配说明（DSH 0.3.0 / 0.3.0-rc.2）**：客户端模块 id 改为包名 `dsh-engram`，配置卡槽位键覆盖 `dsh-engram` 与旧别名 `dshmem`，回合视图改用 0.3.0 的 `useChat` 标准 prop 读取当前 Turn 的注入节点；`engines.dsh` 扩为 `>=0.2.2-rc.2 <0.4.0-0`。内部插件行 id 仍为 `dshmem`，数据目录 `~/.dsh/dshmem`、设置命名空间和工具名 `memory_*` 不变。
 
 > **改名说明（0.2.0 → 0.3.0）**：产品名从 DSHMem 改为 **Engram**，包名 `dshmem` → `dsh-engram`。内部标识全部保持不变：插件行 id 仍是 `dshmem`（profile 补丁里的 `id: dshmem` 不用改），工具名仍是 `memory_*`，存储域仍是 `dshmem`，数据目录 `~/.dsh/dshmem` 不变。升级时只需把补丁里的 `name: dshmem` 改成 `name: dsh-engram`。
 >
@@ -15,6 +17,22 @@
 评测脚本都在 `scripts/`，数据与用例在 `test/`：自造语料 16 题上词法 13/16、词法 + 向量 14/16；LongMemEval 与 MemoryAgentBench 的检索评测结果见 CHANGELOG。
 ## 快速开始
 
+### 从 GitHub 安装（推荐）
+
+1. 打开 DSH 的「插件 → 添加插件」，填入仓库地址 `https://github.com/Wanaki-Ame/DSHMem-engram`（或 `github:Wanaki-Ame/DSHMem-engram`）。
+2. 安装完成后确认 bundle `dsh-engram` 与其行 `dshmem` 已启用。
+3. 不需要在用户机器上构建：仓库内已包含构建好的 `dist/` 与 `client/`。新建会话后即可使用 `memory_remember` / `memory_recall`。
+
+### 离线包安装（GitHub Release 资产）
+
+在仓库的 Releases 页面下载当前版本（`v0.4.0`）：
+
+- `dsh-engram-0.4.0.zip`：解压得到 `dsh-engram-0.4.0/` 目录，在「添加插件 → 本地目录」选择该目录；
+- `dsh-engram-0.4.0.tgz`：作为安装 spec 填入（或填本地绝对路径）；
+- `SHA256SUMS.txt`：校验下载（`Get-FileHash <文件> -Algorithm SHA256`，Linux/macOS 用 `sha256sum -c`）。
+
+### 从源码安装 / 开发
+
 ```powershell
 # 1. 安装本地依赖并构建（依赖只装在项目内，不写全局）
 npm install
@@ -22,10 +40,13 @@ npm run build
 
 # 2. 安装到当前 profile（也可在「插件」页用「添加插件 → 本地目录」选择本目录）
 #    这一步由 DSH 完成 pnpm 安装与 bundle 注册
-# 3. 重启 DSH，新建会话后即可用 memory_remember / memory_recall
+# 3. 重启 DSH（或按插件页提示重新加载），新建会话后即可用 memory_remember / memory_recall
+
+# 生成离线包（release/*.tgz、*.zip、SHA256SUMS.txt、RELEASE_NOTES.md）
+npm run package
 ```
 
-安装后可在 **插件**（左侧栏的面板列表里）找到 `Engram`（安装名 `dsh-engram`）：进入详情页的「包含的组件」列表，点 `dshmem` 这一行的「配置」即可编辑参数。停用该行会同时卸载五个工具、全部钩子和内存索引。
+安装后可在 **插件**（左侧栏的面板列表里）找到 `Engram`（bundle 名 `dsh-engram`）：bundle 页会直接渲染「记忆参数」配置卡，点行 `dshmem` 的「配置」打开同一份表单。停用该行会同时卸载五个工具、全部钩子和内存索引。
 
 ## 五个工具
 
@@ -365,6 +386,7 @@ scripts/
   score-decay.mjs     scoreDecay 标定（16 题回放 + 标定语料）
   audit-memory.mjs    记忆库只读体检与发布前检查
   run-host-tests.mjs  用 DSH 自带 Electron 运行时跑宿主测试
+  package.mjs         生成 release 离线包（tgz + zip + SHA256SUMS + RELEASE_NOTES）
   longmem-batch.mjs   LongMemEval 批量检索评测
 ```
 
@@ -375,7 +397,9 @@ scripts/
 ```powershell
 npm run typecheck   # 类型检查
 npm run build       # 输出 dist/
-npm test            # 构建 + 109 个核心测试 + 19 个宿主测试（有真实 runtime 才执行）
+npm test            # 构建 + 125 个核心测试 + 20 个宿主测试（有真实 runtime 时执行，否则宿主测试跳过）
+npm run verify      # 类型检查 + 核心测试（不需要本机安装 DSH）
+npm run package     # 构建并生成 release/ 下的离线包与校验和
 npm run test:unit   # 只跑核心测试（普通 node）
 npm run test:host   # 只跑宿主测试（使用 DSH 自带 Electron 运行时）
 npm run audit:memory       # 只读体检当前 profile 的记忆库
@@ -385,7 +409,7 @@ npm run profile-budget -- --records 5000 --queries 200   # 合成大语料的分
 npm run score-decay   # scoreDecay 标定：16 题回放 + 标定语料
 ```
 
-宿主测试通过 `test/host/bootstrap.mjs` 的解析钩子，直接从已安装的 DSH 读取真实的 `defineTool`、`createUserMessage`、`defineDomain`，因此工具 schema、输出值、消息来源与存储域声明都由宿主实现校验。其中 `runtime.test.mjs` 会启动一个真实的 Cordis 组合（storage + storage-json + storage-domain + system-prompt + tools + native executor），把插件按 profile 的方式挂载进去，经真实工具注册表调用五个工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘。缺少 `DSH_NODE_EXECUTABLE` / `DSH_INSTALL_DIR` 时这些测试自动跳过。
+宿主测试通过 `test/host/bootstrap.mjs` 的解析钩子，直接从已安装的 DSH 读取真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`，因此工具 schema、输出值、消息来源、存储域声明与 `engines.dsh` 兼容范围都由宿主实现校验。其中 `runtime.test.mjs` 会启动一个真实的 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），把插件按 profile 的方式挂载进去，经真实工具注册表调用五个工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘。缺少 `DSH_NODE_EXECUTABLE` / `DSH_INSTALL_DIR` 时这些测试自动跳过。
 
 ## 已核验行为
 
@@ -409,6 +433,9 @@ npm run score-decay   # scoreDecay 标定：16 题回放 + 标定语料
 | 设置卡 | 浏览器配置卡渲染 `profileTokens`、`firstHitChars`、`firstHitRatio`、`stubChars`、`discloseTruncation`、`scoreDecay`、`tokenCalibration` 七个旋钮，标签走 locale |
 | 回合视图 | 注入消息 `source.view` 带 id/limit/used/layers/diagnostics；turn-tail 组件从 `view` 或会话事件读取并渲染一行，无数据时返回 `null` |
 | scoreDecay 标定 | 0/0.4/0.5/0.6 均为 13/16、可达召回 24/46、误注入不变；0.8 降到 10/16，因此默认保持 0 |
+| DSH 0.3.0 适配 | 安装的 DSH 0.3.0-rc.2 下 20 项宿主测试全绿：真实 Cordis 组合（`tool-registry-native` + `session-data-persisted` + `session-projection` + `system-prompt` + `tools`）可激活、调用五工具、触发 pre-step；`evaluatePluginCompatibility` 接受当前 manifest |
+| 客户端 0.3.0 兼容 | 模块 id = 包名 `dsh-engram`；配置槽覆盖 `dsh-engram` / `dsh-engram#dshmem` 与旧别名 `dshmem`；turn-tail 覆盖 `useChat` 读取当前 Turn 的 `context` 节点及 legacy 回退 |
+| 离线包 | `npm run package` 生成 tgz（npm pack）+ zip（逐条 CRC 校验）+ `SHA256SUMS.txt` + `RELEASE_NOTES.md`，并校验归档只含运行时产物与清单 |
 | 自动注入去重 | 同一用户消息提交前重试只注入一次；提交后不再注入；工具步骤与被拒步骤为 0 块 |
 | 只读模式 | 写工具返回 `READ_ONLY`，recall/list 正常 |
 | 故障注入 | 存储写失败返回 `STORE_ERROR` 且内存无幽灵记录；损坏的 JSON 文件保留原文并报路径 |
@@ -448,9 +475,6 @@ npm run score-decay   # scoreDecay 标定：16 题回放 + 标定语料
 - 会话级记忆不落盘；宿主的对话历史保留策略与插件存储生命周期是两件事。
 - 自动注入的预算只约束本插件贡献的块，不包含宿主已有对话。
 - 插件自身的 LLM 蒸馏与向量调用只在你显式配置 provider 后发生；默认配置下网络与模型调用为 0。
-
-
-
 
 
 

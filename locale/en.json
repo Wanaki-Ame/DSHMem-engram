@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "DSHMem",
-    "description": "Five memory tools (remember, recall, update, forget, list) plus budgeted automatic recall over local JSON and n-gram search, with no vector service or background process required. Memories are scoped to the session, the repository, or the whole profile, and every injected block is trimmed to a token budget. Optional vector and LLM providers are off by default."
+    "title": "Engram",
+    "description": "Long-term memory for DeepSeek Harness: five memory tools (remember, recall, update, forget, list) plus budgeted automatic recall. Every injection is an auditable context view with layered token budgets, degradation diagnostics, and a reproducible view id. Memories are scoped to the session, repository, or profile; local n-gram recall works with no external service, and optional vector and LLM providers are off by default."
   }
 }

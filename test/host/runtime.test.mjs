@@ -1,12 +1,12 @@
 /**
  * Real-composition smoke test: boot a Cordis app with the genuine storage,
- * system-prompt, tools, and native-executor plugins, then activate DSHMem in
- * it exactly as the profile does.
+ * system-prompt, tools, and native tool-registry plugins, then activate DSHMem
+ * in it exactly as the profile does.
  *
  * This is the closest verification to a DSH restart that a test process can
  * perform: the plugin is loaded through a real plugin context, persists through
  * the real storage domain and JSON backend, and its tools are invoked through
- * the real registry and executor.
+ * the real registry and tool service.
  */
 
 import assert from 'node:assert/strict'
@@ -41,9 +41,11 @@ test('DSHMem activates in a real Cordis composition and persists through the sto
   const Storage = (await import('@deepseek-ai/dsh-storage')).default
   const jsonBackend = await import('@deepseek-ai/dsh-storage-json')
   const domain = await import('@deepseek-ai/dsh-storage-domain')
+  const SessionDataService = (await import('@deepseek-ai/dsh-session-data-persisted')).default
+  const SessionProjectionRegistry = (await import('@deepseek-ai/dsh-session-projection')).default
   const SystemPrompt = (await import('@deepseek-ai/dsh-system-prompt')).default
   const ToolsService = (await import('@deepseek-ai/dsh-tools')).default
-  const nativeExecutor = await import('@deepseek-ai/dsh-tool-executor-native')
+  const nativeRegistry = await import('@deepseek-ai/dsh-tool-registry-native')
   const dshmem = await import('../../dist/index.js')
 
   const storageRoot = tempDir()
@@ -51,12 +53,16 @@ test('DSHMem activates in a real Cordis composition and persists through the sto
   await root.plugin(Storage)
   await root.plugin(jsonBackend, { root: storageRoot })
   await root.plugin(domain, { backend: 'json' })
+  // SystemPrompt registers a Session projection, and ToolsService injects
+  // SystemPrompt; their 0.3.0 dependency chain starts at Session data.
+  await root.plugin(SessionDataService)
+  await root.plugin(SessionProjectionRegistry)
   await root.plugin(SystemPrompt)
   await root.plugin(ToolsService)
-  await root.plugin(nativeExecutor)
+  await root.plugin(nativeRegistry)
   await root.plugin(dshmem, { storage: 'domain' })
 
-  const names = root.tools.schemas().map(schema => schema.name).filter(name => name.startsWith('memory_'))
+  const names = root.tools.getAll().map(tool => tool.name).filter(name => name.startsWith('memory_'))
   assert.deepEqual(names.sort(), [
     'memory_forget',
     'memory_list',
@@ -106,4 +112,3 @@ test('DSHMem activates in a real Cordis composition and persists through the sto
 
   await root.fiber.dispose()
 })
-

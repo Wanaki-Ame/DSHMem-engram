@@ -7,6 +7,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
@@ -34,6 +35,15 @@ test('host packages resolve and expose the expected helpers', { skip }, async ()
   assert.equal(typeof llm.createUserMessage, 'function')
   assert.equal(typeof storage.defineDomain, 'function')
   assert.equal(typeof storage.domainTable, 'function')
+})
+
+test('the plugin manifest accepts the running DSH version', { skip }, async () => {
+  const boot = await import('@deepseek-ai/dsh-app-boot')
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+  const runtimeVersion = boot.getDshRuntimeVersion()
+  assert.match(runtimeVersion, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u)
+  const issue = boot.evaluatePluginCompatibility(pkg)
+  assert.equal(issue, undefined, `engines.dsh ${pkg.engines.dsh} must accept DSH ${runtimeVersion}: ${JSON.stringify(issue)}`)
 })
 
 test('the settings form sees volatile fields and masks the API key', { skip }, async () => {
@@ -168,7 +178,11 @@ test('the injected snapshot is a valid user message', { skip }, async () => {
 })
 
 test('the storage domain declaration is accepted by the real defineDomain', { skip }, async () => {
+  const { defineDomain, domainTable } = await import('@deepseek-ai/dsh-storage-domain')
   const { DOMAIN_SPEC } = await import('../../dist/storage/domain-store.js')
+  const declared = defineDomain(DOMAIN_SPEC)
+  assert.equal(declared.name, 'dshmem')
+  assert.equal(typeof domainTable, 'function')
   assert.equal(DOMAIN_SPEC.name, 'dshmem')
   assert.equal(DOMAIN_SPEC.version, 1)
   assert.equal(DOMAIN_SPEC.layout, 'per-record')

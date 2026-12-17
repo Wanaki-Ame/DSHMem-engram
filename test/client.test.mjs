@@ -5,7 +5,10 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+
+const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 /** Load the bundle and return the descriptor it registers with the shell. */
 async function loadDescriptor() {
@@ -53,7 +56,9 @@ function walk(node, visit) {
 
 test('the client bundle registers the configuration slots', async () => {
   const descriptor = await loadDescriptor()
-  assert.equal(descriptor.id, 'dshmem')
+  // DSH 0.3.0's client module loader identifies the bundle by package name.
+  assert.equal(descriptor.id, packageJson.name)
+  assert.equal(descriptor.id, 'dsh-engram')
 
   const exports = buildModule(descriptor)
   assert.equal(typeof exports.apply, 'function')
@@ -74,7 +79,9 @@ test('the client bundle registers the configuration slots', async () => {
   }
   exports.apply(ctx)
   assert.deepEqual(registered.map(entry => ({ name: entry.name, key: entry.key, id: entry.id })), [
+    { name: 'plugins.bundle.config', key: 'dsh-engram', id: undefined },
     { name: 'plugins.bundle.config', key: 'dshmem', id: undefined },
+    { name: 'plugins.row.config', key: 'dsh-engram#dshmem', id: undefined },
     { name: 'plugins.row.config', key: 'dshmem#dshmem', id: undefined },
     { name: 'conversation.chat.turnTail', key: undefined, id: 'dshmem-turn-view' },
   ])
@@ -136,6 +143,47 @@ test('the turn tail renders the injected memory view and stays quiet without one
   const clean = collect(tail({ view: { ...view, diagnostics: [], stubbed: 0 } }))
   assert.doesNotMatch(clean, /diagnostics/u)
   assert.equal(tail({ session: {} }), null)
+
+  // DSH 0.3.0: the owner passes the Turn location and the Chat selector hook.
+  // The view lives on the injected snapshot's Chat context node.
+  const contextNode = { kind: 'context', data: { source: { kind: 'dshmem', form: 'snapshot', view } } }
+  const chatSnapshot = {
+    locations: { getTurn: turn => (turn === 2 ? ['user-1', 'context-1'] : []) },
+    nodes: {
+      get: key => (key === 'context-1' ? contextNode : { kind: 'user', data: { source: { kind: 'user' } } }),
+    },
+    legacy: { nodes: [] },
+  }
+  const fromChat = collect(tail({
+    turn: { turn: 2, steps: [] },
+    seq: 20,
+    useChat: selector => selector(chatSnapshot),
+  }))
+  assert.match(fromChat, /233\/512/u)
+  assert.match(fromChat, /budget-stubbed/u)
+
+  // A snapshot whose Turn index is not loaded yet still resolves the latest
+  // injected context node at or before the closing seq.
+  const legacySnapshot = {
+    locations: { getTurn: () => [] },
+    nodes: { get: () => undefined },
+    legacy: {
+      nodes: [
+        { kind: 'context', seq: 4, source: { kind: 'dshmem', view } },
+        { kind: 'context', seq: 30, source: { kind: 'dshmem', view: { ...view, used: 400, limit: 512 } } },
+      ],
+    },
+  }
+  const fromLegacy = collect(tail({ turn: 3, seq: 20, useChat: selector => selector(legacySnapshot) }))
+  assert.match(fromLegacy, /233\/512/u)
+  assert.doesNotMatch(fromLegacy, /400\/512/u)
+
+  const emptyChat = tail({
+    turn: 2,
+    seq: 20,
+    useChat: selector => selector({ locations: { getTurn: () => [] }, nodes: { get: () => undefined }, legacy: { nodes: [] } }),
+  })
+  assert.equal(collect(emptyChat), '', 'a turn without an injected view renders nothing')
 })
 
 test('the settings card renders every budget knob the host accepts', async () => {
@@ -192,4 +240,23 @@ test('the settings card renders every budget knob the host accepts', async () =>
   }
   assert.ok(ids.includes('dshmem-profileTokens'), 'the stable-layer budget is still editable')
   assert.ok(labels.includes('tokenCalibration'), 'labels go through the locale service')
+
+  // DSH 0.3.0's slot owner supplies ConfigPageForm; the card must read it
+  // instead of the plugin-owned form when present.
+  let ownerMutateCalls = 0
+  const ownerIds = []
+  walk(card({
+    view: 'page',
+    form: {
+      state: { status: 'ready', value, revision: 7, writable: true },
+      mutate: async () => { ownerMutateCalls += 1; return true },
+    },
+  }), node => {
+    if (node.type === 'input' && typeof node.props.id === 'string') ownerIds.push(node.props.id)
+  })
+  for (const knob of ['firstHitChars', 'profileTokens']) {
+    assert.ok(ownerIds.includes(`dshmem-${knob}`), `the owner form renders ${knob}`)
+  }
+  assert.equal(ownerMutateCalls, 0, 'rendering does not write')
+  assert.equal(card({ view: 'summary' }), 'intro')
 })

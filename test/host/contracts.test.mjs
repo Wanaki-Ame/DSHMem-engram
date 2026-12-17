@@ -84,13 +84,16 @@ test('volatile config wrappers resolve to plain values', { skip }, async () => {
   assert.equal(plain.header, '【自定义】')
 })
 
-test('the five tool definitions are accepted and their values validate', { skip }, async () => {
+test('the memory tool definitions are accepted and their values validate', { skip }, async () => {
   const { validateJsonSchemaValue } = await import('@deepseek-ai/dsh-tools')
   const { createMemoryTools } = await import('../../dist/tools/definitions.js')
   const { IdentityResolver } = await import('../../dist/host/identity.js')
   const { service, config } = await makeService()
   const tools = createMemoryTools({ service, resolver: new IdentityResolver(), config })
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
+    'memory_checkpoint_resume',
+    'memory_checkpoint_save',
+    'memory_feedback',
     'memory_forget',
     'memory_list',
     'memory_recall',

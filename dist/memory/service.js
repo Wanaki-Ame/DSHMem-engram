@@ -1,6 +1,6 @@
 /**
  * The memory service: one serialized write path, one authoritative in-memory
- * record map, derived per-partition indexes, and the five operations the tools
+ * record map, derived per-partition indexes, and the memory operations the tools
  * expose. Persistence and presentation are injected so every rule here is
  * testable without a host.
  * @module dshmem/memory/service
@@ -141,7 +141,10 @@ export class MemoryService {
                 updatedAt: new Date(nowMs).toISOString(),
                 ...expiresAt === undefined ? {} : { expiresAt },
                 source: input.source,
-                sourceRef: { sessionId: input.sessionId },
+                sourceRef: {
+                    sessionId: input.sessionId,
+                    ...identity.eventSeq === undefined ? {} : { eventSeq: identity.eventSeq },
+                },
                 fingerprint,
             };
             throwIfAborted(input.signal);
@@ -387,6 +390,44 @@ export class MemoryService {
             }
             limited.push(entry.record);
         }
+        const sessionWindow = Math.max(0, Math.min(input.sessionWindow ?? config.sessionWindow, config.sessionWindow));
+        let expanded = 0;
+        if (sessionWindow > 0) {
+            const seedKeys = new Set(limited.map(record => sourceKey(record)));
+            const existing = new Set(limited.map(record => record.id));
+            const bySource = new Map();
+            for (const record of candidates) {
+                const key = sourceKey(record);
+                if (key === undefined)
+                    continue;
+                const bucket = bySource.get(key) ?? [];
+                bucket.push(record);
+                bySource.set(key, bucket);
+            }
+            for (const key of seedKeys) {
+                if (key === undefined)
+                    continue;
+                const source = bySource.get(key);
+                if (source === undefined)
+                    continue;
+                source.sort((left, right) => (left.sourceRef?.eventSeq ?? Number.MAX_SAFE_INTEGER)
+                    - (right.sourceRef?.eventSeq ?? Number.MAX_SAFE_INTEGER) || left.id.localeCompare(right.id));
+                const seeds = limited.filter(record => sourceKey(record) === key);
+                for (const seed of seeds) {
+                    const sequence = seed.sourceRef?.eventSeq;
+                    if (sequence === undefined)
+                        continue;
+                    for (const record of source) {
+                        const position = record.sourceRef?.eventSeq;
+                        if (position === undefined || Math.abs(position - sequence) > sessionWindow || existing.has(record.id))
+                            continue;
+                        existing.add(record.id);
+                        limited.push(record);
+                        expanded += 1;
+                    }
+                }
+            }
+        }
         const bodyLimit = input.mode === 'inject'
             ? MAX_INJECTED_CONTENT
             : Math.min(config.maxContentChars, MAX_RECALLED_CONTENT);
@@ -470,6 +511,9 @@ export class MemoryService {
         }
         if (ordered.length > limited.length) {
             diagnostics.push(viewDiagnostic('records-truncated', `${ordered.length - limited.length} ranked record(s) were cut by the hit cap`));
+        }
+        if (expanded > 0) {
+            diagnostics.push(viewDiagnostic('session-window-expanded', `${expanded} nearby record(s) were added from matching source sessions`));
         }
         const view = createMemoryView({
             kind: input.mode === 'inject' ? 'inject' : 'tool',
@@ -1003,6 +1047,10 @@ function orderableOf(record) {
         updatedAt: record.updatedAt,
         specificity: scopeSpecificity(record.scope),
     };
+}
+/** Stable key for records created from one source session. */
+function sourceKey(record) {
+    return record.sourceRef?.sessionId;
 }
 /** Convert a stored record into one recall hit. */
 function toHit(record, score, stub = false) {

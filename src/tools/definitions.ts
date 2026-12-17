@@ -1,5 +1,5 @@
 /**
- * The five model-facing tools. Each body only resolves identity, calls the
+ * The memory model-facing tools. Each body only resolves identity, calls the
  * service, and returns the canonical value; each renderer turns that value into
  * the exact text the model reads.
  * @module dshmem/tools/definitions
@@ -11,6 +11,7 @@ import type { MemoryKind, MemoryScope } from '../memory/record.js'
 import type { MemoryService } from '../memory/service.js'
 import type { IdentityResolver } from '../host/identity.js'
 import type { ResolvedConfig } from '../config.js'
+import type { AuditLog } from '../governance/audit.js'
 import type { ToolDefinitionLike, ToolRunContextLike } from '../host/types.js'
 
 /** Collaborators the tool layer needs. */
@@ -18,6 +19,7 @@ export interface MemoryToolDeps {
   readonly service: MemoryService
   readonly resolver: IdentityResolver
   readonly config: ResolvedConfig
+  readonly audit?: AuditLog
 }
 
 /** Scope values accepted by the tool schemas. */
@@ -133,6 +135,7 @@ export function createMemoryTools(deps: MemoryToolDeps): ToolDefinitionLike[] {
       },
       topK: { type: 'integer', description: 'Maximum memories to return; defaults to the configured tool cap.' },
       maxTokens: { type: 'integer', description: 'Token budget for the returned block; can only tighten the configured budget.' },
+      sessionWindow: { type: 'integer', description: 'Also include nearby records from the same source session around each hit; can only tighten the configured window.' },
       scope: { type: 'string', enum: [...SCOPES], description: 'Restrict the search to one scope.' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Only memories carrying every one of these tags.' },
       kind: { type: 'string', enum: [...MEMORY_KINDS], description: 'Restrict the search to one kind.' },
@@ -235,6 +238,7 @@ export function createMemoryTools(deps: MemoryToolDeps): ToolDefinitionLike[] {
         query: args.query,
         ...args.topK === undefined ? {} : { topK: args.topK },
         ...args.maxTokens === undefined ? {} : { maxTokens: args.maxTokens },
+        ...args.sessionWindow === undefined ? {} : { sessionWindow: args.sessionWindow },
         ...args.scope === undefined ? {} : { scopeFilter: args.scope as MemoryScope },
         ...args.tags === undefined ? {} : { tags: args.tags },
         ...args.kind === undefined ? {} : { kind: args.kind as MemoryKind },
@@ -462,5 +466,102 @@ export function createMemoryTools(deps: MemoryToolDeps): ToolDefinitionLike[] {
     },
   })
 
-  return [remember, recall, update, forget, list]
+  const checkpointSave = defineTool({
+    name: 'memory_checkpoint_save',
+    description:
+      'Save a resumable task checkpoint with the task name, completed work, next step, and blockers. '
+      + 'Use this at the end of a substantial DSH task or before switching projects.',
+    parameters: {
+      task: { type: 'string', required: true, description: 'Short stable task name used to resume later.' },
+      completed: { type: 'string', required: true, description: 'What is completed so far.' },
+      next: { type: 'string', required: true, description: 'The next concrete action.' },
+      blockers: { type: 'string', description: 'Current blocker or empty when there is none.' },
+      scope: { type: 'string', enum: [...SCOPES], description: 'Storage scope; project is the default.' },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          status: { type: 'string', required: true, enum: ['created', 'existing', 'existing-metadata-differs'] },
+          id: { type: 'string', required: true }, rev: { type: 'integer', required: true },
+          scope: { type: 'string', required: true, enum: [...SCOPES] }, warnings: { type: 'array', required: true, items: { type: 'string' } },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: `Checkpoint ${value.status} as ${value.id}@${value.rev} in ${value.scope} scope.` }],
+    },
+    isConcurrencySafe: () => false,
+    execute: async (args, exec) => {
+      const identity = identityFor(deps, exec)
+      const task = args.task.trim()
+      const result = await deps.service.remember(identity, {
+        content: `任务：${task}\n已完成：${args.completed}\n下一步：${args.next}\n阻塞：${args.blockers?.trim() || '无'}`,
+        kind: 'decision',
+        scope: args.scope as MemoryScope | undefined,
+        tags: ['checkpoint', task],
+        importance: 5,
+        source: 'agent-tool', sessionId: identity.sessionId, signal: exec.signal,
+      })
+      return result
+    },
+  })
+
+  const checkpointResume = defineTool({
+    name: 'memory_checkpoint_resume',
+    description: 'Find the latest resumable checkpoint for a task and return it with nearby task memories.',
+    parameters: {
+      task: { type: 'string', required: true, description: 'Task name or distinctive phrase from its checkpoint.' },
+      maxTokens: { type: 'integer', description: 'Token budget, limited by the configured memory_recall budget.' },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          hitIds: { type: 'array', required: true, items: { type: 'string' } },
+          viewId: { type: 'string', required: true },
+          hasMore: { type: 'boolean', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.text || 'No checkpoint found.' }],
+    },
+    isConcurrencySafe: () => true,
+    execute: async (args, exec) => {
+      const result = await deps.service.recall(identityFor(deps, exec), {
+        query: args.task, tags: ['checkpoint'], kind: 'decision', mode: 'tool',
+        topK: 3, maxTokens: args.maxTokens, sessionWindow: 1, signal: exec.signal,
+      })
+      return {
+        text: result.text,
+        hitIds: result.hits.map(hit => hit.id),
+        viewId: result.view.id,
+        hasMore: result.hasMore,
+      }
+    },
+  })
+
+  const feedback = defineTool({
+    name: 'memory_feedback',
+    description: 'Record whether a memory view helped, was irrelevant, stale, or missed the needed memory.',
+    parameters: {
+      viewId: { type: 'string', required: true, description: 'view.id from memory_recall or the injected source.view.' },
+      rating: { type: 'string', required: true, enum: ['helpful', 'irrelevant', 'stale', 'missing'] },
+      memoryIds: { type: 'array', items: { type: 'string' }, description: 'Memory ids that the feedback refers to.' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: { accepted: { type: 'boolean', required: true }, viewId: { type: 'string', required: true } } },
+      render: (_args, value) => [{ type: 'text', text: `Feedback recorded for ${value.viewId}.` }],
+    },
+    isConcurrencySafe: () => true,
+    execute: async (args, exec) => {
+      const identity = identityFor(deps, exec)
+      deps.audit?.record({
+        action: 'feedback', result: 'recorded', viewId: args.viewId,
+        feedback: args.rating as 'helpful' | 'irrelevant' | 'stale' | 'missing',
+        recordIds: args.memoryIds?.slice(0, 32), sessionId: identity.sessionId,
+      })
+      return { accepted: true, viewId: args.viewId }
+    },
+  })
+
+  return [remember, recall, update, forget, list, checkpointSave, checkpointResume, feedback]
 }

@@ -35,6 +35,7 @@ export type MemoryViewDiagnosticCode =
   | 'session-cap-dropped'
   | 'profile-truncated'
   | 'records-truncated'
+  | 'session-window-expanded'
 
 /** One warning attached to a view. Messages never contain record bodies. */
 export interface MemoryViewDiagnostic {

@@ -14,14 +14,15 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 
 ## 特性一览
 
-- **五个记忆工具**：`memory_remember` / `memory_recall` / `memory_update` / `memory_forget` / `memory_list`，带稳定错误码与乐观版本检查。
+- **记忆与任务工具**：五个基础记忆工具加 `memory_checkpoint_save` / `memory_checkpoint_resume` / `memory_feedback`，带稳定错误码、乐观版本检查和可追踪反馈。
+- **明确指令直存**：用户以“记住：”或“remember:”开头时，插件直接保存原文并确认；普通对话不触发自动写入。
 - **三级作用域**：`session` → `project` → `global`，召回与按 id 操作使用同一套可见性检查。
 - **自动召回**：每次新的真实用户输入前注入一次，按消息 id 去重；工具循环、重试、被拒步骤不会重复或吞掉召回。
 - **可审计的上下文视图**：每次召回 / 注入产生不可变 `view`（预算、层、丢弃、stub、诊断码、稳定 `view.id`）。
 - **预算 v2**：对最终渲染串重新计数；分档渲染（整条放不下降级为一行摘要）、截断披露、首条预算比例、分层稳定预算与 token 校准。
 - **可选增强**：OpenAI 兼容向量通道（RRF 融合）与 LLM 蒸馏，均按需加载、可降级、默认关闭。
 - **客户端体验**：插件页配置卡、注入消息 `source.view`、对话回合尾部一行“记忆视图”摘要。
-- **工程化**：125 项核心测试 + 20 项宿主测试；GitHub Actions CI / Release；`npm run package` 一键生成用户端离线包。
+- **工程化**：129 项核心测试 + 26 项宿主测试；GitHub Actions CI / Release；`npm run package` 一键生成用户端离线包。
 
 ## 版本与兼容性
 
@@ -43,7 +44,7 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 |---|---|
 | 包名 / bundle 名 | `dsh-engram` |
 | 插件行 id / profile 覆盖 id | `dshmem` |
-| 工具名 | `memory_remember`、`memory_recall`、`memory_update`、`memory_forget`、`memory_list` |
+| 工具名 | 五个基础 `memory_*` 工具，以及 `memory_checkpoint_save`、`memory_checkpoint_resume`、`memory_feedback` |
 | 存储域 / 设置命名空间 | `dshmem` |
 | 数据目录 | `~/.dsh/dshmem`（Markdown / JSON 后端与回退）；存储域在 `~/.dsh/storages/dshmem/` |
 
@@ -92,7 +93,7 @@ npm run build        # 输出 dist/
 
 - 在 **插件** 页找到 `Engram`（bundle 名 `dsh-engram`）：bundle 页直接渲染「记忆参数」配置卡；点行 `dshmem` 的「配置」打开同一份表单。
 - 配置在插件激活时快照；在配置卡保存后需要**重载插件或重启 DSH** 才生效。密钥字段（`vector.apiKey`）以掩码显示，设置接口不回传明文。
-- 停用行 `dshmem` 会同时卸载五个工具、全部钩子和内存索引；移除插件不会自动删除已有的记忆数据（数据在 `~/.dsh/dshmem` 或存储域目录中）。
+- 停用行 `dshmem` 会同时卸载全部记忆与任务工具、钩子和内存索引；移除插件不会自动删除已有的记忆数据（数据在 `~/.dsh/dshmem` 或存储域目录中）。
 
 ## 快速上手
 
@@ -105,7 +106,9 @@ memory_recall    query="怎么运行测试"
 
 每次**新的真实用户输入**到达时，插件也会自动注入一段与问题相关的记忆快照（`autoRecall` 默认开启）。写入时用 `kind` 区分事实、决定、偏好、教训或临时笔记：`fact` / `decision` / `preference` / `lesson` / `scratch`。
 
-## 五个工具
+也可以直接发出明确指令，例如 `记住：本仓库用 npm test 运行测试`。插件会保存指令后的原文，并在当前回复上下文中附上保存确认；同一回合仍会先执行自动召回（若命中相关记忆），再追加确认消息。普通对话不会被自动写入。偏好、决定和教训可以加类型标签，例如 `记住：偏好：回答尽量简洁`，类型标签会转换为记忆类型而不写入正文。将 `autoCaptureExplicit` 设为 `false`（配置卡或 profile 补丁）可关闭此行为。
+
+## 记忆与任务工具
 
 | 工具 | 用途 | 关键输入 | 主要结果 |
 |---|---|---|---|
@@ -114,6 +117,9 @@ memory_recall    query="怎么运行测试"
 | `memory_update` | 原地修正或作废一条记忆 | `memoryId`、`expectedRev`；至少一项 `content`、`tags`、`importance`、`ttlSeconds`、`invalidate`（可带 `invalidReason`） | `id`、`rev`、`scope`、`updatedAt` |
 | `memory_forget` | 删除或作废一条记忆 | `memoryId`、`expectedRev`；可选 `mode`（delete / invalidate）、`reason` | `status`（deleted / invalidated / absent）、`id` |
 | `memory_list` | 按时间浏览 / 定位记忆 id | 可选 `scope`、`tag`、`kind`、`pageSize`、`cursor`、`includeInvalidated` | `items`（含 `preview`）、`total`、`nextCursor` |
+| `memory_checkpoint_save` | 保存可恢复的任务检查点 | `task`、`completed`、`next`；可选 `blockers`、`scope` | 检查点记忆的 `id`、版本和范围 |
+| `memory_checkpoint_resume` | 恢复任务检查点 | `task`；可选 `maxTokens` | 检查点文本、邻近记录 id、视图 id |
+| `memory_feedback` | 标记一次召回是否有用 | `viewId`、`rating`；可选 `memoryIds` | 是否已记录 |
 
 `memory_recall` 的 `topK` 与 `maxTokens` 只能收紧配置预算，不能突破。`memory_list` 的预览会被截断，需要完整正文时用 `memory_recall`。
 
@@ -137,7 +143,8 @@ memory_recall    query="怎么运行测试"
 2. **打分**：以 IDF 加权的查询覆盖率为主，公式为 `(命中权重 / 查询权重)^0.6 × 0.8`，子线性压缩避免长问句被虚词稀释；完整标识符 +0.18，标签原样出现 +0.25。
 3. **多路召回**：词法通道始终启用；启用向量时向量通道也产出独立排名，两路用 RRF（k=60）融合，先按各通道原始分过阈值，再按融合分排序；同分依次比较 importance、更新时间、作用域具体程度、id。
 4. **可选排序开关**：`dedupeHits`（默认开）丢弃同次结果的近重复命中；`maxHitsPerSession`（默认 0 关闭）限制同一来源会话的命中数；`recencyBand`（默认 0 关闭）让分数在同一窄带内优先较新记录；`supersedeOnWrite`（默认关）在写入冲突事实时自动作废旧记录。
-5. **计量**：内置估算器按 CJK 1 token/字、其余非空白 0.3 token/字向上取整；若宿主提供 `tokenMeter`，取两者较大值，估算模式随结果返回（`usage.estimator`）。`tokenCalibration` 可按实际分词器校准（DeepSeek 中文约 0.6–0.7 token/字）。
+5. **会话邻近扩展**：`sessionWindow`（默认 1，0 关闭）在排序截断后，为每个命中补入同一来源会话中 `sourceRef.eventSeq` 前后距离不超过窗口的记录；只有带来源事件序号的新写入记录可扩展，补入条数计入 `view` 并产生 `session-window-expanded` 诊断。
+6. **计量**：内置估算器按 CJK 1 token/字、其余非空白 0.3 token/字向上取整；若宿主提供 `tokenMeter`，取两者较大值，估算模式随结果返回（`usage.estimator`）。`tokenCalibration` 可按实际分词器校准（DeepSeek 中文约 0.6–0.7 token/字）。
 
 ### 上下文视图（view）
 
@@ -176,6 +183,7 @@ memory_recall    query="怎么运行测试"
 | `session-cap-dropped` | 命中有因 `maxHitsPerSession` 超限被丢弃 |
 | `profile-truncated` | 有稳定候选项未进入本次视图 |
 | `records-truncated` | 有排序靠后的记录被 `topK` / 命中上限截掉 |
+| `session-window-expanded` | 命中后从同一来源会话补入了前后邻近记录 |
 
 ### 预算策略
 
@@ -252,15 +260,15 @@ memory_recall    query="怎么运行测试"
 | 指标 | 50 题 × 20 会话 | 100 题 × 50 会话 |
 |---|---:|---:|
 | 证据会话进前 5 | 48/50（96%） | 96/100（96%） |
-| 答案 @5 / @10 | 76% / 84% | 67% / 76% |
+| 答案 @5 / @10 | 74% / 84% | 67% / 76% |
 | 答案文本在命中中 | 42% | 42% |
 | 多证据全中 | 29/32（91%） | 51/66（77%） |
-| 平均 tokens | 2898 | 3025 |
+| 平均 tokens | 2900 | 3025 |
 | 每题记录数 | 197 | 477 |
 
 100 题 × 50 会话（约 4.8 万轮对话）中，证据召回保持 96%（排第 1 的 82/100），token p90 为 3702/4000（仅 1/100 题 ≥3900），说明预算和排序已非瓶颈；答案覆盖下降来自每题干扰会话从 20 增到 50。同题复跑 50 题 × 50 会话：证据 47/50、答案@5 36/50、@10 41/50、答案在命中中 21/50、2958 tokens。复现：`node scripts/longmem-batch.mjs --limit 100 --sessions 50`。`.calib/` 里的旧报告生成于 2026-11-29，早于 0.2.0，token 口径不同，不能直接当跨版本基线。
 
-> 错误分析：证据会话召回已接近上限（96%），真正的瓶颈是**命中会话内的答案轮次覆盖不足**——失败题中约 11/12 的答案轮次其实就在已命中的会话里，却没有进入上下文；另有 multi-session / temporal 组合题与偏好类语义缺口。计划中的会话窗口展开（`sessionWindow`）预计能把答案命中率从约 67% 提升到约 80%；向量通道继续补语义缺口。
+> 错误分析：证据会话召回已达 96%，主要瓶颈是**命中会话内的答案轮次覆盖不足**——失败题中约 11/12 的答案轮次其实就在已命中的会话里，却没有进入上下文；另有 multi-session / temporal 组合题与偏好类语义缺口。`sessionWindow`（默认 1）可在排序截断后补入同一来源会话的邻近记录，只有带 `sourceRef.eventSeq` 的新写入支持扩展；LongMemEval 脚本加载的现有数据不带事件序号，本次 50×20 复测与基线一致（证据@5 48/50、答案@5 37/50、@10 42/50、多证据 29/32、平均 2900 tokens），向量通道继续补语义缺口。
 
 ### `scoreDecay` 与首条预算
 
@@ -279,7 +287,7 @@ memory_recall    query="怎么运行测试"
 
 ## 配置
 
-所有字段都有默认值，可在 **插件 → Engram → 配置** 卡片里填写（浏览器半边通过 `plugins.bundle.config` / `plugins.row.config` 槽渲染，直接读写同一个设置命名空间）。保存写回 profile 补丁；插件在激活时快照配置，因此**保存后需要重载插件或重启 DSH** 才生效。密钥字段带 `role('secret')`：输入框掩码，设置接口返回时被结构性剥离，只告诉界面“已设置 / 未设置”，不会回传明文。
+所有字段都有默认值；常用字段可在 **插件 → Engram → 配置** 卡片里填写，其余字段可在 profile 补丁的 `cordis.patch.yml` 中设置（浏览器半边通过 `plugins.bundle.config` / `plugins.row.config` 槽渲染，直接读写同一个设置命名空间）。保存写回 profile 补丁；插件在激活时快照配置，因此**保存后需要重载插件或重启 DSH** 才生效。密钥字段带 `role('secret')`：输入框掩码，设置接口返回时被结构性剥离，只告诉界面“已设置 / 未设置”，不会回传明文。
 
 ### 基础与存储
 
@@ -299,6 +307,7 @@ memory_recall    query="怎么运行测试"
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `autoRecall` | `true` | 每次新的真实用户输入前自动注入快照 |
+| `autoCaptureExplicit` | `true` | 仅当真实用户消息以“记住：”或“remember:”等明确格式开头时直存原文；关闭后仍可用 `memory_remember` |
 | `autoRecallMinScore` | `0.28` | 自动注入最低相关度（0–1，标定值） |
 | `autoProfile` | `false` | 自动注入稳定的 global 偏好和高重要度 project 决策 |
 | `profileTopK` | `1` | 稳定记忆最多注入几条 |
@@ -325,6 +334,7 @@ memory_recall    query="怎么运行测试"
 |---|---|---|
 | `toolTopK` | `8` | `memory_recall` 一次最多返回几条 |
 | `toolTokens` | `800` | `memory_recall` 结果 token 上限 |
+| `sessionWindow` | `1` | 每个命中前后补入同一来源会话的邻近记录数；0 关闭，需要记录带来源事件序号 |
 | `listPageSize` | `20` | `memory_list` 默认每页条数 |
 | `maxContentChars` | `1000` | 单条正文最大码点数，超过拒绝并提示拆分 |
 | `defaultImportance` | `3` | 写入未指定重要度时的默认值（1–5） |
@@ -475,11 +485,13 @@ export default {
 ```powershell
 npm run typecheck    # 类型检查（tsc --noEmit）
 npm run build        # 输出 dist/（noEmitOnError，失败不写半成品）
-npm test             # 构建 + 125 个核心测试 + 20 个宿主测试（有 DSH 环境时运行）
+npm test             # 构建 + 129 个核心测试 + 26 个宿主测试（有 DSH 环境时运行）
 npm run verify       # 类型检查 + 核心测试（不需要本机安装 DSH）
 npm run test:unit    # 只跑核心测试（普通 node）
 npm run test:host    # 只跑宿主测试（缺少 DSH 环境时跳过）
 npm run test:host:strict # 宿主测试严格模式（缺少环境即失败）
+# DSH 专项验收：显式记忆、任务检查点、会话邻近扩展、反馈
+node scripts/run-host-tests.mjs --strict test/host/explicit-capture.test.mjs test/host/continuity.test.mjs
 npm run package      # 构建并生成 release/ 离线包与校验和
 npm run audit:memory         # 只读体检当前记忆库
 npm run audit:memory:strict  # 发布前检查重复、过期和旧事实
@@ -491,8 +503,8 @@ npm run check:embedding      # 向量端点连通性检查
 
 ### 测试
 
-- **125 项核心测试**（`test/*.test.mjs`）：配置归一化、检索与打分、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
-- **20 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用五个工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
+- **129 项核心测试**（`test/*.test.mjs`）：配置归一化、显式记忆指令解析、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
+- **26 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证显式记忆指令（含与自动召回并行），`continuity.test.mjs` 验证任务检查点、恢复和反馈；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
 - **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（`dsh-engram` / `dsh-engram#dshmem`）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退。
 
 ### 打包与发布
@@ -548,14 +560,14 @@ src/
   storage/            记录存储接口、存储域后端、Markdown / JSON 后端、选择逻辑
   governance/         容量回收、审计
   providers/          provider 契约、懒加载、向量通道、蒸馏、有界队列
-  tools/definitions.ts 五个工具的定义与渲染
+  tools/definitions.ts 记忆与任务工具的定义与渲染
 client/client.js      浏览器半边：配置卡 + 回合尾部记忆视图（模块 id = dsh-engram）
 locale/               en / zh 显示元信息
 cordis.patch.yml      插件行插入（id: dshmem，name: dsh-engram）
 dist/                 构建产物（仓库纳入，供 GitHub 直接安装）
 test/
-  *.test.mjs          125 项核心测试（含 manifest 守卫）
-  host/               20 项宿主契约与插件行为测试
+  *.test.mjs          129 项核心测试（含 manifest 守卫、显式指令解析与会话扩展）
+host/               26 项宿主契约与插件行为测试
   calibration/        自造语料（bank / queries / profile-mix）
 scripts/
   benchmark.mjs       自造语料离线回放（单跳 / 多跳 / 时序 / 负例）
@@ -575,13 +587,16 @@ scripts/
 - **词法打分**：IDF 加权覆盖率 + 子线性压缩 + 精确加成；标定中其排名质量优于 BM25、Dice 等候选（AUC 0.915 vs 0.85–0.88）。
 - **文本规范化**：存储与渲染保留原文（含中文标点），只在匹配与指纹时做 NFKC；否则“，：”会被改成 ASCII。
 - **索引**：常驻内存、按分区懒建；10,000 条时冷建索引约 300 ms、热召回 p95 约 22–26 ms，索引常驻堆约 50 MB，足够当前规模。
-- **写入**：只有配置并成功加载蒸馏 provider 才存在自动写入；默认配置下没有任何隐式写入。
+- **写入**：普通对话不会自动写入；只有用户以明确记忆指令开头时按用户原文直存，或配置并成功加载蒸馏 provider 后才有后台写入。
+- **任务续接**：`memory_checkpoint_save` 保存任务状态，`memory_checkpoint_resume` 按任务名召回检查点，并在预算内补入同一来源会话的邻近记录。
+- **反馈**：对 `memory_recall` 或自动注入返回的 `view.id` 调用 `memory_feedback`，只把分类和记录 id 写入审计，不保存自由文本。
+- **隐私提示**：启用向量或蒸馏时，插件激活会在 DSH 日志明确提示可能外发的数据类型；默认关闭两者时插件不发起网络调用。
 - **详情页**：不声明 `meta.detail`，功能与用法写在插件描述与 README 回退中。
 
 ## 已知限制
 
 - 默认词法通道的自动召回覆盖“与记忆共享稀有词 / 标识符”的追问约 52%；同义改写（如“夜间配色” ↔ “深色主题”）只能靠可选向量 provider，标定中这类正样本占 16%。
-- 证据会话召回已达 96%，但答案轮次覆盖仍受限：失败题中约 11/12 的答案轮次就在已命中会话内却没有进入上下文；当前版本尚未实现会话窗口展开（计划中的 `sessionWindow`），多会话 / 时序组合题与偏好类语义缺口也依赖后续迭代与向量通道。
+- 证据会话召回已达 96%，答案轮次覆盖曾受限。现在可通过 `sessionWindow` 补入同一来源会话的邻近记录，但只有带来源事件序号的新写入记录可扩展，旧记录仍需显式召回或重新保存。
 - 启用向量通道后，首次召回最多嵌入 200 条记忆正文，冷启动多几百毫秒到数秒；之后命中进程内缓存，只嵌入查询。端点不可用时自动退回词法，不阻塞对话。
 - 单字中文查询不做 n-gram 扩展，仅接受标签或原文子串命中，避免召回噪声。
 - JSON 回退存储每次写入重写整文件，适合 ≤2000 条的分区；Markdown 后端每次写入一条文件。更大规模建议使用存储域后端。

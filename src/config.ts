@@ -26,6 +26,8 @@ export interface DshMemConfig {
   allowGlobal?: boolean
   /** Inject a memory snapshot before a step that carries a fresh user request. */
   autoRecall?: boolean
+  /** Save only messages that begin with an explicit remember command. */
+  autoCaptureExplicit?: boolean
   /** Minimum lexical relevance for automatic injection (0–1). */
   autoRecallMinScore?: number
   /** Inject high-confidence global preferences and project decisions separately. */
@@ -60,6 +62,8 @@ export interface DshMemConfig {
   toolTopK?: number
   /** Token budget for `memory_recall` results. */
   toolTokens?: number
+  /** Extra records from the same source session around each ranked hit. */
+  sessionWindow?: number
   /** Preview length of a one-line stub shown when a full body does not fit; 0 disables stubs. */
   stubChars?: number
   /** Append a disclosure line when matches were dropped or stubbed. */
@@ -154,6 +158,7 @@ export interface ResolvedConfig {
   defaultScope: DefaultScope
   allowGlobal: boolean
   autoRecall: boolean
+  autoCaptureExplicit: boolean
   autoRecallMinScore: number
   autoProfile: boolean
   maxHitsPerSession: number
@@ -171,6 +176,7 @@ export interface ResolvedConfig {
   injectTokens: number
   toolTopK: number
   toolTokens: number
+  sessionWindow: number
   stubChars: number
   discloseTruncation: boolean
   scoreDecay: number
@@ -230,6 +236,7 @@ export const DEFAULTS: ResolvedConfig = {
   defaultScope: 'project',
   allowGlobal: true,
   autoRecall: true,
+  autoCaptureExplicit: true,
   autoRecallMinScore: 0.28,
   autoProfile: false,
   maxHitsPerSession: 0,
@@ -247,6 +254,7 @@ export const DEFAULTS: ResolvedConfig = {
   injectTokens: 512,
   toolTopK: 8,
   toolTokens: 800,
+  sessionWindow: 1,
   stubChars: 40,
   discloseTruncation: true,
   scoreDecay: 0,
@@ -384,6 +392,7 @@ export function resolveConfig(raw: DshMemConfig | undefined): ResolvedConfig {
     defaultScope,
     allowGlobal: bool(input.allowGlobal, DEFAULTS.allowGlobal),
     autoRecall: bool(input.autoRecall, DEFAULTS.autoRecall),
+    autoCaptureExplicit: bool(input.autoCaptureExplicit, DEFAULTS.autoCaptureExplicit),
     autoRecallMinScore: clamp(input.autoRecallMinScore, 0, 1, DEFAULTS.autoRecallMinScore),
     autoProfile: bool(input.autoProfile, DEFAULTS.autoProfile),
     maxHitsPerSession: Math.floor(clamp(input.maxHitsPerSession, 0, 10, DEFAULTS.maxHitsPerSession)),
@@ -401,6 +410,7 @@ export function resolveConfig(raw: DshMemConfig | undefined): ResolvedConfig {
     injectTokens: Math.floor(clamp(input.injectTokens, 0, 8192, DEFAULTS.injectTokens)),
     toolTopK: Math.floor(clamp(input.toolTopK, 1, 50, DEFAULTS.toolTopK)),
     toolTokens: Math.floor(clamp(input.toolTokens, 0, 16_384, DEFAULTS.toolTokens)),
+    sessionWindow: Math.floor(clamp(input.sessionWindow, 0, 5, DEFAULTS.sessionWindow)),
     stubChars: Math.floor(clamp(input.stubChars, 0, 200, DEFAULTS.stubChars)),
     discloseTruncation: bool(input.discloseTruncation, DEFAULTS.discloseTruncation),
     scoreDecay: Math.round(clamp(input.scoreDecay, 0, 0.95, DEFAULTS.scoreDecay) * 100) / 100,

@@ -18,6 +18,7 @@ export type AuditAction =
   | 'inject'
   | 'evict'
   | 'distill'
+  | 'feedback'
   | 'session-cleared'
 
 /** One audit entry; content-free by construction. */
@@ -37,6 +38,10 @@ export interface AuditEntry {
   readonly count?: number
   /** Digest of the compiled context view, when the action produced one. */
   readonly viewId?: string
+  /** User feedback classification, without storing free-form note text. */
+  readonly feedback?: 'helpful' | 'irrelevant' | 'stale' | 'missing'
+  /** Memory ids referenced by a feedback event. */
+  readonly recordIds?: readonly string[]
 }
 
 /** Options for {@link AuditLog}. */

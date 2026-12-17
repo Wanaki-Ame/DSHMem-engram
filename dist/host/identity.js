@@ -30,6 +30,7 @@ export class IdentityResolver {
             sessionId: session.id,
             ...cwd === undefined ? {} : { cwd },
             ...projectKey === undefined ? {} : { projectKey },
+            ...Number.isInteger(session.seq) && session.seq > 0 ? { eventSeq: session.seq } : {},
         };
     }
     /**

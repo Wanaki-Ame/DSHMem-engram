@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Engram",
-    "description": "Long-term memory for DeepSeek Harness: five memory tools (remember, recall, update, forget, list) plus budgeted automatic recall. Every injection is an auditable context view with layered token budgets, degradation diagnostics, and a reproducible view id. Memories are scoped to the session, repository, or profile; local n-gram recall works with no external service, and optional vector and LLM providers are off by default."
+    "description": "Long-term memory for DeepSeek Harness: five memory tools (remember, recall, update, forget, list), task checkpoint save/resume, and recall feedback, with budgeted automatic recall and explicit remember-command capture. Every injection is an auditable context view with layered token budgets, degradation diagnostics, and a reproducible view id. Memories are scoped to the session, repository, or profile; local n-gram recall works with no external service, and optional vector and LLM providers are off by default."
   }
 }

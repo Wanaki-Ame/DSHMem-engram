@@ -2,6 +2,15 @@
 
 本文件记录 Engram（原 DSHMem）的版本变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### 新增
+
+- 用户以“记住：”或“remember:”显式开头时，插件直接把用户原文保存为记忆并给当前回合附加确认；增加 `autoCaptureExplicit` 配置开关，普通消息不触发写入。
+- 增加独立的 DSH 宿主验收文件 `test/host/explicit-capture.test.mjs`，覆盖保存、确认、提交去重、只读失败和关闭开关。
+- 增加任务检查点 `memory_checkpoint_save` / `memory_checkpoint_resume`、来源会话邻近扩展 `sessionWindow` 和 `memory_feedback` 反馈工具。
+- 配置卡新增 `autoCaptureExplicit` 与 `sessionWindow` 开关；显式记忆指令与自动召回可在同一回合同时生效（召回先于直存评估，确认消息最后注入）。
+
 ## [0.4.0] - 2026-12-17
 
 ### 适配 DSH 0.3.0（含 0.3.0-rc.2）
@@ -100,5 +109,4 @@
 ## [0.1.0] - 2026-11-23
 
 首个可用版本：五个记忆工具、词法 n-gram 召回 + RRF、token 预算注入、作用域与版本治理、TTL/容量回收、审计与观测、可选向量与 LLM 蒸馏 provider。
-
 

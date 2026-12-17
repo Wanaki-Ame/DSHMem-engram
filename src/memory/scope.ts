@@ -20,6 +20,8 @@ export interface MemoryIdentity {
   readonly cwd?: string
   /** Normalized project root, when one could be derived. */
   readonly projectKey?: string
+  /** Current host session sequence, when the host exposes a positive value. */
+  readonly eventSeq?: number
 }
 
 /** One addressable partition. */

@@ -64,6 +64,9 @@ test('DSHMem activates in a real Cordis composition and persists through the sto
 
   const names = root.tools.getAll().map(tool => tool.name).filter(name => name.startsWith('memory_'))
   assert.deepEqual(names.sort(), [
+    'memory_checkpoint_resume',
+    'memory_checkpoint_save',
+    'memory_feedback',
     'memory_forget',
     'memory_list',
     'memory_recall',

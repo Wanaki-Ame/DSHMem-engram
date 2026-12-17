@@ -1,5 +1,5 @@
 /**
- * Plugin-level behavior through the real host modules: activation, the five
+ * Plugin-level behavior through the real host modules: activation, the memory
  * tools, automatic recall and its commit-based dedupe, lifecycle cleanup, and
  * the read-only and disabled switches.
  */
@@ -20,9 +20,12 @@ async function activate(options = {}) {
   return host
 }
 
-test('activation registers five tools and one listener per lifecycle event', { skip }, async () => {
+test('activation registers memory tools and one listener per lifecycle event', { skip }, async () => {
   const host = await activate()
   assert.deepEqual(host.tools.map(tool => tool.name).sort(), [
+    'memory_checkpoint_resume',
+    'memory_checkpoint_save',
+    'memory_feedback',
     'memory_forget',
     'memory_list',
     'memory_recall',

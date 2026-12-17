@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Engram 记忆",
-    "description": "DeepSeek Harness 的长期记忆插件：提供 remember、recall、update、forget、list 五个记忆工具，并在每次新提问前按 token 预算自动召回。每次注入都是可审计的上下文视图，带分层预算、降级诊断与可复现的视图 id；记忆可存放在会话、当前仓库或整个 profile，默认仅用本地 n-gram 检索，可选向量与 LLM 增强默认关闭。"
+    "description": "DeepSeek Harness 的长期记忆插件：提供 remember、recall、update、forget、list 五个记忆工具，以及任务检查点保存/恢复与召回反馈；每次新提问前按 token 预算自动召回，也可用“记住：”指令显式直存。每次注入都是可审计的上下文视图，带分层预算、降级诊断与可复现的视图 id；记忆可存放在会话、当前仓库或整个 profile，默认仅用本地 n-gram 检索，可选向量与 LLM 增强默认关闭。"
   }
 }

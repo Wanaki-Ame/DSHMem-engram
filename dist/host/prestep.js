@@ -59,6 +59,7 @@ export async function planInjection(input) {
         query,
         topK: input.config.injectTopK,
         maxTokens: input.config.injectTokens,
+        sessionWindow: input.config.sessionWindow,
         minScore: input.config.autoRecallMinScore,
         mode: 'inject',
         signal: input.signal,

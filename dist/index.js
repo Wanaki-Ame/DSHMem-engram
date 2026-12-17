@@ -1,6 +1,6 @@
 /**
  * DSHMem plugin entry: resolve configuration, open the record store, build the
- * memory service, register the five tools, install the hooks, and release
+ * memory service, register the memory tools, install the hooks, and release
  * everything when the plugin unloads.
  * @module dshmem
  */
@@ -57,6 +57,7 @@ export async function apply(ctx, raw) {
     const channels = [];
     let vectorMode = 'off';
     if (config.vector.enabled) {
+        warn('dshmem: vector recall is enabled; memory text and user queries may be sent to the configured embedding provider');
         const channelOptions = {
             timeoutMs: config.vector.timeoutMs,
             maxCandidates: config.vector.maxCandidates,
@@ -107,6 +108,7 @@ export async function apply(ctx, raw) {
     let runtime;
     let distiller;
     if (config.distill.enabled) {
+        warn('dshmem: distillation is enabled; completed turn text may be sent to the configured provider');
         const provider = await loader.load(config.distill.provider, 'distillation', isDistillProvider);
         if (provider === undefined) {
             warn('dshmem: distillation is enabled but no provider loaded; turns are not distilled');

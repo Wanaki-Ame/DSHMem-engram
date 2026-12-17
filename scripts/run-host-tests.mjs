@@ -15,6 +15,7 @@ const projectRoot = resolve(here, '..')
 const hostDir = join(projectRoot, 'test', 'host')
 const node = process.env.DSH_NODE_EXECUTABLE
 const strict = process.argv.includes('--strict')
+const requestedFiles = process.argv.slice(2).filter(argument => argument !== '--strict')
 
 if (node === undefined || node === '' || process.env.DSH_INSTALL_DIR === undefined) {
   if (strict) {
@@ -29,10 +30,11 @@ if (node === undefined || node === '' || process.env.DSH_INSTALL_DIR === undefin
 // scheme, so every specifier handed to the CLI must be relative or a file URL.
 const asSpecifier = path => `./${relative(projectRoot, path).split('\\').join('/')}`
 
-const files = readdirSync(hostDir)
-  .filter(name => name.endsWith('.test.mjs'))
+const files = (requestedFiles.length === 0
+  ? readdirSync(hostDir).filter(name => name.endsWith('.test.mjs')).map(name => join(hostDir, name))
+  : requestedFiles.map(file => resolve(projectRoot, file)))
   .sort()
-  .map(name => asSpecifier(join(hostDir, name)))
+  .map(file => asSpecifier(file))
 
 const result = spawnSync(
   node,

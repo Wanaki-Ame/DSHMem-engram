@@ -28,6 +28,8 @@ export const Config = z.object({
     .description('是否允许 profile 级（global）记忆。多人共用同一 profile 时建议关闭。'),
   autoRecall: z.boolean().default(true)
     .description('每次新的用户提问前，自动注入一段记忆快照。'),
+  autoCaptureExplicit: z.boolean().default(true)
+    .description('用户消息以“记住：”或“remember:”开头时，直接保存后续原文；普通对话不会自动写入。'),
   autoRecallMinScore: z.number().default(0.28)
     .description('自动注入的最低相关度（0–1）。越高越保守，0.28 是实测标定值。'),
   autoProfile: z.boolean().default(false)
@@ -58,6 +60,8 @@ export const Config = z.object({
     .description('memory_recall 一次最多返回几条。'),
   toolTokens: z.number().default(800)
     .description('memory_recall 结果的 token 上限。'),
+  sessionWindow: z.number().default(1)
+    .description('每个相关记忆前后补入同一来源会话的邻近记录数量；0 关闭。只有带事件序号的较新记录可扩展。'),
   stubChars: z.number().default(40)
     .description('预算放不下整条时，降级显示的一行摘要长度（字符）。0 关闭摘要降级。'),
   discloseTruncation: z.boolean().default(true)

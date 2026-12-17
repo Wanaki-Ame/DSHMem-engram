@@ -7,6 +7,7 @@
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { fingerprintOf } from '../memory/record.js'
+import { parseExplicitCapture } from './capture.js'
 import type { MemoryService } from '../memory/service.js'
 import type { AuditLog } from '../governance/audit.js'
 import type { ResolvedConfig } from '../config.js'
@@ -61,12 +62,13 @@ export class MemoryRuntime {
   /** @param options - context, configuration, service, audit, and optional distiller. */
   constructor(private readonly options: MemoryRuntimeOptions) {}
 
-  /** Register the five memory tools. */
+  /** Register the memory and task continuity tools. */
   registerTools(): void {
     const tools = createMemoryTools({
       service: this.options.service,
       resolver: this.options.resolver,
       config: this.options.config,
+      audit: this.options.audit,
     })
     for (const tool of tools) this.options.ctx.tools.register(tool)
   }
@@ -86,40 +88,91 @@ export class MemoryRuntime {
         state.assistantText = ''
         state.turn = payload.turn
       }
-      if (!this.options.config.autoRecall) return decision
-      try {
-        const plan = await planInjection({
-          messages: decision.messages,
-          identity: this.options.resolver.resolve(payload.agent),
-          service: this.options.service,
-          config: this.options.config,
-          delivered: state.deliveredInputs,
-          signal: payload.signal,
-        })
-        if (plan === undefined) return decision
-        const message = createUserMessage({
-          content: [{ type: 'text', text: plan.text }],
-          source: {
-            kind: 'dshmem',
-            form: 'snapshot',
-            sections: [{ name: 'dshmem', text: plan.text }],
-            inputId: plan.inputId,
-            view: plan.view,
-          },
-        })
-        this.options.audit.record({
-          action: 'inject',
-          result: 'injected',
-          count: plan.records,
-          sessionId: payload.agent.session.id,
-          viewId: plan.viewId,
-        })
-        return { ...decision, messages: [...decision.messages, message] }
-      } catch (error: unknown) {
-        // Recall is an enhancement: a failure must never block the step.
-        this.options.ctx.logger.warn(`dshmem: automatic recall skipped: ${describe(error)}`)
-        return decision
+      const extra: ReturnType<typeof createUserMessage>[] = []
+      if (userInput !== undefined && !state.deliveredInputs.has(userInput.id)) {
+        // Evaluate automatic recall before saving an explicit capture so the
+        // snapshot cannot echo the record this very step is about to add.
+        // Both messages are appended together, with the confirmation last.
+        if (this.options.config.autoRecall) {
+          try {
+            const plan = await planInjection({
+              messages: decision.messages,
+              identity: this.options.resolver.resolve(payload.agent),
+              service: this.options.service,
+              config: this.options.config,
+              delivered: state.deliveredInputs,
+              signal: payload.signal,
+            })
+            if (plan !== undefined) {
+              extra.push(createUserMessage({
+                content: [{ type: 'text', text: plan.text }],
+                source: {
+                  kind: 'dshmem',
+                  form: 'snapshot',
+                  sections: [{ name: 'dshmem', text: plan.text }],
+                  inputId: plan.inputId,
+                  view: plan.view,
+                },
+              }))
+              this.options.audit.record({
+                action: 'inject',
+                result: 'injected',
+                count: plan.records,
+                sessionId: payload.agent.session.id,
+                viewId: plan.viewId,
+              })
+            }
+          } catch (error: unknown) {
+            // Recall is an enhancement: a failure must never block the step.
+            this.options.ctx.logger.warn(`dshmem: automatic recall skipped: ${describe(error)}`)
+          }
+        }
+        if (this.options.config.autoCaptureExplicit) {
+          const capture = parseExplicitCapture(state.userText)
+          if (capture !== undefined) {
+            try {
+              const identity = this.options.resolver.resolve(payload.agent)
+              const result = await this.options.service.remember(identity, {
+                content: capture.content,
+                kind: capture.kind,
+                source: 'user',
+                sessionId: identity.sessionId,
+                signal: payload.signal,
+              })
+              extra.push(createUserMessage({
+                content: [{
+                  type: 'text',
+                  text: `记忆插件已按你的明确请求保存该条记忆（${capture.kind}，${result.scope}，${result.id}@${result.rev}）。请在回复中简短确认。`,
+                }],
+                source: {
+                  kind: 'dshmem',
+                  form: 'snapshot',
+                  sections: [{ name: 'dshmem', text: `已保存 ${capture.kind} 记忆 ${result.id}@${result.rev}（${result.scope}）` }],
+                  inputId: userInput.id,
+                },
+              }))
+            } catch (error: unknown) {
+              // An explicit capture failure must not block the user's turn. The
+              // model can still save it through memory_remember if appropriate.
+              this.options.ctx.logger.warn(`dshmem: explicit memory capture failed: ${describe(error)}`)
+              extra.push(createUserMessage({
+                content: [{
+                  type: 'text',
+                  text: '记忆插件未能自动保存这条明确指令。请尝试调用 memory_remember，并在确认工具成功后再回复用户。',
+                }],
+                source: {
+                  kind: 'dshmem',
+                  form: 'snapshot',
+                  sections: [{ name: 'dshmem', text: '显式记忆保存失败，需由工具重试' }],
+                  inputId: userInput.id,
+                },
+              }))
+            }
+          }
+        }
       }
+      if (extra.length === 0) return decision
+      return { ...decision, messages: [...decision.messages, ...extra] }
     }, { prepend: true })
 
     ctx.on('session/event', (session, event) => {

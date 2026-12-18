@@ -864,7 +864,7 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion: reduce) { .engram-view-chevron { transition: none; } }
 `;
 
-    /** The expandable turn-tail memory card modeled after Mnemon's turn bar. */
+    /** The expandable turn-tail memory card showing the injected memory view. */
     function MemoryCard(props) {
       const view = props.view;
       const translate = props.t;
@@ -1112,9 +1112,9 @@ window.__ModuleLoader__.load({
 `;
 
     /**
-     * Engram's memory page: a read-only overview, filterable list, and manual
-     * refresh modeled on Mnemon's memory-system panel. All data comes from the
-     * host via the authenticated connection RPC channel.
+     * Engram's memory page: an editable overview, filterable list, inline
+     * create/edit/revoke/delete actions, and manual refresh. All data comes
+     * from the host via the authenticated connection RPC channel.
      */
     function MemoryPanel(props) {
       const translate = typeof props.t === 'function' ? props.t : fallbackTranslate;

@@ -1,3 +1,5 @@
+**简体中文** | [English](README.en.md)
+
 # Engram（dsh-engram）
 
 [![CI](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml/badge.svg)](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml)
@@ -15,7 +17,7 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 ## 特性一览
 
 - **记忆与任务工具**：五个基础记忆工具加 `memory_checkpoint_save` / `memory_checkpoint_resume` / `memory_feedback`，带稳定错误码、乐观版本检查和可追踪反馈。
-- **记忆指令直存与自然表达捕获**：用户以“记住：”“帮我记一下”“别忘了”“remember that”“keep in mind that”等明确或自然表达提出记忆请求时，插件直接保存原文并确认；“以后都…/from now on…”类持久偏好和“我们决定…/we decided…”类项目决定也会直存并自动归类。开启时另向系统提示注册一段参考 dsh-mnemon 主动记录思路的引导，让当前模型对真正隐含的持久偏好、纠正或项目事实考虑调用 `memory_remember`；普通漫谈不会被确定性直存写入。
+- **记忆指令直存与自然表达捕获**：用户以“记住：”“帮我记一下”“别忘了”“remember that”“keep in mind that”等明确或自然表达提出记忆请求时，插件直接保存原文并确认；“以后都…/from now on…”类持久偏好和“我们决定…/we decided…”类项目决定也会直存并自动归类。开启时另向系统提示注册一段轻量记录引导，让当前模型对真正隐含的持久偏好、纠正或项目事实考虑调用 `memory_remember`；普通漫谈不会被确定性直存写入。
 - **三级作用域**：`session` → `project` → `global`，召回与按 id 操作使用同一套可见性检查。
 - **自动召回**：每次新的真实用户输入前注入一次，按消息 id 去重；工具循环、重试、被拒步骤不会重复或吞掉召回。
 - **可审计的上下文视图**：每次召回 / 注入产生不可变 `view`（预算、层、丢弃、stub、诊断码、稳定 `view.id`）。
@@ -108,7 +110,7 @@ memory_recall    query="怎么运行测试"
 
 也可以直接用自然语言发出记忆请求，例如 `记住：本仓库用 npm test 运行测试`、`帮我记一下：发布前先跑回归`、`别忘了：我们决定用 pnpm 管理依赖`、`remember that this project uses pnpm`、`keep in mind that tests run with npm test`。插件会保存请求后的原文（指令前缀和可选类型标签会被去掉），并在当前回复上下文中附上保存确认；同一回合仍会先执行自动召回（若命中相关记忆），再追加确认消息。`以后都…`、`从现在开始…`、`From now on…` 这类明显的持久偏好会连同语境整体存为 `preference`，`我们决定…`、`我们约定…`、`We decided…` 这类项目决定会整体存为 `decision`；省略了“记住”但明显是在提偏好的 `以后回答尽量简洁一点` 也会被识别。偏好、决定和教训可以加类型标签，例如 `记住：偏好：回答尽量简洁`，类型标签会转换为记忆类型而不写入正文。疑问句、否定请求（如 `不要记住：…`、`forget this`）和 `以后再说` 这类空泛计划不会触发直存。
 
-开启 `autoCaptureExplicit`（默认）时，插件还会向系统提示注册一小段记录指引（`dshmem:capture-guidance`），思路参考 `dsh-mnemon-strategy-auto-capture`：提示当前模型对没有固定句式的自然或隐含表达——持久用户偏好、纠正、已确立的项目事实——考虑调用 `memory_remember` 保存，每回合至多一条，先对比已有记忆；跳过重复、秘密、临时进展、猜测、助手自述、仅从记忆检索出的事实以及插件本回合已经保存的内容，并尊重“不要记住”的请求。该指引不启动额外模型或后台任务，只影响模型在已有工具调用中的选择。普通闲聊不会被确定性直存路径自动写入。将 `autoCaptureExplicit` 设为 `false`（配置卡或 profile 补丁）会同时关闭直存与这段模型指引；关闭后仍可手动调用 `memory_remember`。
+开启 `autoCaptureExplicit`（默认）时，插件还会向系统提示注册一小段记录指引（`dshmem:capture-guidance`）：提示当前模型对没有固定句式的自然或隐含表达——持久用户偏好、纠正、已确立的项目事实——考虑调用 `memory_remember` 保存，每回合至多一条，先对比已有记忆；跳过重复、秘密、临时进展、猜测、助手自述、仅从记忆检索出的事实以及插件本回合已经保存的内容，并尊重“不要记住”的请求。该指引不启动额外模型或后台任务，只影响模型在已有工具调用中的选择。普通闲聊不会被确定性直存路径自动写入。将 `autoCaptureExplicit` 设为 `false`（配置卡或 profile 补丁）会同时关闭直存与这段模型指引；关闭后仍可手动调用 `memory_remember`。
 
 ## 记忆与任务工具
 
@@ -635,7 +637,7 @@ scripts/
 - 自动注入中非首条正文超过 280 码点会被截断（首条按 `firstHitChars` 放宽）；需要完整原文时调用 `memory_recall`。
 - `firstHitChars`（字符）与 `injectTokens`（token）是两套单位：默认 900 字符 / 512 tokens 下，中文首条实际在约 500 字处就被预算截断；要提高长回答的答案覆盖需提高 `injectTokens`。
 - 预算只约束本插件渲染出的块，不含宿主消息封装开销；`usage.tokens` 是估算值，不是分词器实测值。
-- 会话级记忆不落盘；宿主的对话历史保留策略与插件存储生命周期是两件事。
+- 会话级记忆默认不落盘（开启 `persistSessionMemories` 后才会写入所选存储）；宿主的对话历史保留策略与插件存储生命周期是两件事。
 - 自动注入的预算只约束本插件贡献的块，不包含宿主已有对话。
 - 插件自身的 LLM 蒸馏与向量调用只在显式配置 provider 后发生；默认配置下网络与模型调用为 0。
 
@@ -646,3 +648,7 @@ scripts/
 - 源码仓库：<https://github.com/Wanaki-Ame/DSHMem-engram>
 - 问题反馈：<https://github.com/Wanaki-Ame/DSHMem-engram/issues>
 - 发布包：<https://github.com/Wanaki-Ame/DSHMem-engram/releases>
+
+## 参考项目
+
+- dsh-mnemon（`omdsh-dev/dsh-mnemon`）：<https://github.com/omdsh-dev/dsh-mnemon>

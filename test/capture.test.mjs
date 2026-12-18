@@ -101,7 +101,7 @@ test('does not capture questions, refusals, or vague future plans', () => {
   assert.equal(parseExplicitCapture('We decided'), undefined)
 })
 
-test('registers Mnemon-style capture guidance only while direct capture is enabled', () => {
+test('registers capture guidance only while direct capture is enabled', () => {
   const sections = []
   const effectCleanups = []
   let removed = false

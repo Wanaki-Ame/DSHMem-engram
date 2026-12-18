@@ -1,8 +1,8 @@
 /**
- * In-turn capture guidance modeled on dsh-mnemon's active-capture strategy:
- * ask the current model to consider saving at most one durable user-supplied
- * preference, correction, or established project fact, including naturally
- * phrased ones. No extra provider, timer, or background agent is started.
+ * In-turn capture guidance: ask the current model to consider saving at most
+ * one durable user-supplied preference, correction, or established project
+ * fact, including naturally phrased ones. No extra provider, timer, or
+ * background agent is started.
  * @module dshmem/host/capture-guidance
  */
 
@@ -13,8 +13,7 @@ import type { HostContext } from './types.js'
 export const CAPTURE_GUIDANCE_SECTION = 'dshmem:capture-guidance'
 
 /**
- * Prompt text adapted from dsh-mnemon-strategy-auto-capture's recording
- * instruction. It covers fuzzy/implicit wording that deterministic patterns
+ * Prompt text covering fuzzy/implicit wording that deterministic patterns
  * cannot classify safely, while keeping duplicate, secret, and transient
  * exclusions and respecting an explicit request not to remember.
  */

@@ -73,7 +73,7 @@ test('DSHMem activates in a real Cordis composition and persists through the sto
     'memory_remember',
     'memory_update',
   ])
-  // Direct capture also publishes the Mnemon-style in-turn guidance section.
+  // Direct capture also publishes the in-turn capture guidance section.
   const assembly = await root.systemPrompt.assemble()
   const guidance = assembly.sections.find(section => section.name === 'dshmem:capture-guidance')
   assert.ok(guidance, 'capture guidance section registered with the real SystemPrompt service')

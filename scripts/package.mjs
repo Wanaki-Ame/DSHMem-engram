@@ -96,7 +96,7 @@ if (packInfo === undefined || packInfo.filename !== `${tag}.tgz`) {
   fail(`npm pack returned unexpected filename ${String(packInfo?.filename)}`)
 }
 const packedPaths = new Set(packInfo.files.map(file => file.path.split(sep).join('/')))
-for (const file of [...requiredRuntime, 'README.md', 'CHANGELOG.md', 'LICENSE', 'package.json']) {
+for (const file of [...requiredRuntime, 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE', 'package.json']) {
   if (!packedPaths.has(file)) fail(`the tarball is missing ${file}`)
 }
 if ([...packedPaths].some(path => path.startsWith('src/') || path.startsWith('test/'))) {

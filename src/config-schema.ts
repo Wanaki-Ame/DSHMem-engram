@@ -29,7 +29,7 @@ export const Config = z.object({
   autoRecall: z.boolean().default(true)
     .description('每次新的用户提问前，自动注入一段记忆快照。'),
   autoCaptureExplicit: z.boolean().default(true)
-    .description('用户消息以“记住：”或“remember:”开头时，直接保存后续原文；普通对话不会自动写入。'),
+    .description('用户以“记住：”/“remember:”等明确或自然表达提出记忆请求（如“帮我记一下”“别忘了”“以后都…”“from now on…”）时直接保存；同时提示当前模型对真正模糊的持久偏好、纠正或项目事实调用 memory_remember。'),
   autoRecallMinScore: z.number().default(0.28)
     .description('自动注入的最低相关度（0–1）。越高越保守，0.28 是实测标定值。'),
   autoProfile: z.boolean().default(false)
@@ -162,7 +162,6 @@ export const Config = z.object({
       .description('重复多少次后注入一条提醒。'),
   }).default({}).description('重复失败观察。'),
 }).volatile() as unknown as { (config: DshMemConfig): DshMemConfig }
-
 
 
 

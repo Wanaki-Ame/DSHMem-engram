@@ -31,7 +31,7 @@ test('captures explicit remember commands and commits one confirmation', { skip 
   assert.equal(confirmation.source.kind, 'dshmem')
   assert.equal(confirmation.source.form, 'snapshot')
   assert.equal(confirmation.source.inputId, 'capture-message-1')
-  assert.match(confirmation.content[0].text, /已按你的明确请求保存/u)
+  assert.match(confirmation.content[0].text, /已按你的要求保存/u)
 
   const listed = await host.tool('memory_list').execute({}, toolExec(agent))
   assert.equal(listed.total, 1)
@@ -51,6 +51,8 @@ test('captures explicit remember commands and commits one confirmation', { skip 
 test('ordinary messages do not get captured and the feature can be disabled', { skip }, async () => {
   for (const scenario of [
     { config: {}, text: '你可以记住这条信息，不过先回答另一个问题' },
+    { config: {}, text: '不要记住：这是临时的' },
+    { config: {}, text: '以后再说' },
     { config: { autoCaptureExplicit: false }, text: '记住：本仓库用 npm test 运行测试' },
   ]) {
     const host = await activate({ autoRecall: false, ...scenario.config })
@@ -64,6 +66,29 @@ test('ordinary messages do not get captured and the feature can be disabled', { 
     assert.equal(decision.messages.length, 1)
     const listed = await host.tool('memory_list').execute({}, toolExec(agent))
     assert.equal(listed.total, 0)
+  }
+})
+
+test('captures natural remember phrasings and durable preferences or decisions', { skip }, async () => {
+  for (const scenario of [
+    { text: '帮我记一下：发布前先运行测试', content: '发布前先运行测试', kind: 'fact' },
+    { text: '以后回答尽量简洁一点', content: '以后回答尽量简洁一点', kind: 'preference' },
+    { text: '我们决定用 pnpm 管理依赖', content: '我们决定用 pnpm 管理依赖', kind: 'decision' },
+  ]) {
+    const host = await activate({ autoRecall: false })
+    const { agent } = makeAgent()
+    const messages = [userMessage(scenario.text, 'capture-fuzzy')]
+    const decision = await host.waterfall(
+      'agent/pre-step',
+      { agent, messages, turn: 1, step: 1, signal: new AbortController().signal },
+      async () => ({ kind: 'enter', messages }),
+    )
+    assert.equal(decision.messages.length, 2)
+    assert.match(decision.messages[1].content[0].text, /已按你的要求保存/u)
+    const listed = await host.tool('memory_list').execute({}, toolExec(agent))
+    assert.equal(listed.total, 1)
+    assert.equal(listed.items[0].kind, scenario.kind)
+    assert.ok(listed.items[0].preview.includes(scenario.content))
   }
 })
 
@@ -89,7 +114,7 @@ test('explicit capture and automatic recall both apply to the same user step', {
   const confirmation = decision.messages[2]
   assert.equal(confirmation.source.kind, 'dshmem')
   assert.equal(confirmation.source.view, undefined)
-  assert.match(confirmation.content[0].text, /已按你的明确请求保存/u)
+  assert.match(confirmation.content[0].text, /已按你的要求保存/u)
 
   const listed = await host.tool('memory_list').execute({}, toolExec(agent))
   assert.equal(listed.total, 1)

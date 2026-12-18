@@ -12,6 +12,7 @@ import { openRecordStore } from './storage/open-store.js';
 import { IdentityResolver } from './host/identity.js';
 import { MemoryRuntime } from './host/runtime.js';
 import { registerMemoryRpc } from './host/rpc.js';
+import { registerCaptureGuidance } from './host/capture-guidance.js';
 import { ProviderLoader } from './providers/loader.js';
 import { OpenAIEmbeddingProvider, resolveApiKey } from './providers/embedding.js';
 import { VectorChannel } from './providers/vector-channel.js';
@@ -136,6 +137,7 @@ export async function apply(ctx, raw) {
     runtime.registerTools();
     runtime.installHooks();
     registerMemoryRpc(ctx, service);
+    registerCaptureGuidance(ctx, config);
     ctx.effect(() => () => runtime.dispose());
     ctx.logger.info(`dshmem: ready (store=${store.kind}, autoRecall=${config.autoRecall}, `
         + `vector=${vectorMode}, distill=${distiller === undefined ? 'off' : distiller.providerId})`);

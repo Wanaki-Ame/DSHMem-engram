@@ -15,7 +15,7 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 ## 特性一览
 
 - **记忆与任务工具**：五个基础记忆工具加 `memory_checkpoint_save` / `memory_checkpoint_resume` / `memory_feedback`，带稳定错误码、乐观版本检查和可追踪反馈。
-- **明确指令直存**：用户以“记住：”或“remember:”开头时，插件直接保存原文并确认；普通对话不触发自动写入。
+- **记忆指令直存与自然表达捕获**：用户以“记住：”“帮我记一下”“别忘了”“remember that”“keep in mind that”等明确或自然表达提出记忆请求时，插件直接保存原文并确认；“以后都…/from now on…”类持久偏好和“我们决定…/we decided…”类项目决定也会直存并自动归类。开启时另向系统提示注册一段参考 dsh-mnemon 主动记录思路的引导，让当前模型对真正隐含的持久偏好、纠正或项目事实考虑调用 `memory_remember`；普通漫谈不会被确定性直存写入。
 - **三级作用域**：`session` → `project` → `global`，召回与按 id 操作使用同一套可见性检查。
 - **自动召回**：每次新的真实用户输入前注入一次，按消息 id 去重；工具循环、重试、被拒步骤不会重复或吞掉召回。
 - **可审计的上下文视图**：每次召回 / 注入产生不可变 `view`（预算、层、丢弃、stub、诊断码、稳定 `view.id`）。
@@ -105,7 +105,9 @@ memory_recall    query="怎么运行测试"
 
 每次**新的真实用户输入**到达时，插件也会自动注入一段与问题相关的记忆快照（`autoRecall` 默认开启）。写入时用 `kind` 区分事实、决定、偏好、教训或临时笔记：`fact` / `decision` / `preference` / `lesson` / `scratch`。
 
-也可以直接发出明确指令，例如 `记住：本仓库用 npm test 运行测试`。插件会保存指令后的原文，并在当前回复上下文中附上保存确认；同一回合仍会先执行自动召回（若命中相关记忆），再追加确认消息。普通对话不会被自动写入。偏好、决定和教训可以加类型标签，例如 `记住：偏好：回答尽量简洁`，类型标签会转换为记忆类型而不写入正文。将 `autoCaptureExplicit` 设为 `false`（配置卡或 profile 补丁）可关闭此行为。
+也可以直接用自然语言发出记忆请求，例如 `记住：本仓库用 npm test 运行测试`、`帮我记一下：发布前先跑回归`、`别忘了：我们决定用 pnpm 管理依赖`、`remember that this project uses pnpm`、`keep in mind that tests run with npm test`。插件会保存请求后的原文（指令前缀和可选类型标签会被去掉），并在当前回复上下文中附上保存确认；同一回合仍会先执行自动召回（若命中相关记忆），再追加确认消息。`以后都…`、`从现在开始…`、`From now on…` 这类明显的持久偏好会连同语境整体存为 `preference`，`我们决定…`、`我们约定…`、`We decided…` 这类项目决定会整体存为 `decision`；省略了“记住”但明显是在提偏好的 `以后回答尽量简洁一点` 也会被识别。偏好、决定和教训可以加类型标签，例如 `记住：偏好：回答尽量简洁`，类型标签会转换为记忆类型而不写入正文。疑问句、否定请求（如 `不要记住：…`、`forget this`）和 `以后再说` 这类空泛计划不会触发直存。
+
+开启 `autoCaptureExplicit`（默认）时，插件还会向系统提示注册一小段记录指引（`dshmem:capture-guidance`），思路参考 `dsh-mnemon-strategy-auto-capture`：提示当前模型对没有固定句式的自然或隐含表达——持久用户偏好、纠正、已确立的项目事实——考虑调用 `memory_remember` 保存，每回合至多一条，先对比已有记忆；跳过重复、秘密、临时进展、猜测、助手自述、仅从记忆检索出的事实以及插件本回合已经保存的内容，并尊重“不要记住”的请求。该指引不启动额外模型或后台任务，只影响模型在已有工具调用中的选择。普通闲聊不会被确定性直存路径自动写入。将 `autoCaptureExplicit` 设为 `false`（配置卡或 profile 补丁）会同时关闭直存与这段模型指引；关闭后仍可手动调用 `memory_remember`。
 
 ## 记忆与任务工具
 
@@ -309,7 +311,7 @@ memory_recall    query="怎么运行测试"
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `autoRecall` | `true` | 每次新的真实用户输入前自动注入快照 |
-| `autoCaptureExplicit` | `true` | 仅当真实用户消息以“记住：”或“remember:”等明确格式开头时直存原文；关闭后仍可用 `memory_remember` |
+| `autoCaptureExplicit` | `true` | 对明确或自然的记忆请求（“记住：”“帮我记一下”“别忘了”“以后都…”“remember that”“keep in mind that”等）及明显的持久偏好/项目决定直存；同时在系统提示中引导当前模型对隐含表达调用 `memory_remember`。关闭后两者同时关闭，仍可手动调用工具 |
 | `autoRecallMinScore` | `0.28` | 自动注入最低相关度（0–1，标定值） |
 | `autoProfile` | `false` | 自动注入稳定的 global 偏好和高重要度 project 决策 |
 | `profileTopK` | `1` | 稳定记忆最多注入几条 |
@@ -487,12 +489,12 @@ export default {
 ```powershell
 npm run typecheck    # 类型检查（tsc --noEmit）
 npm run build        # 输出 dist/（noEmitOnError，失败不写半成品）
-npm test             # 构建 + 138 个核心测试 + 26 个宿主测试（有 DSH 环境时运行）
+npm test             # 构建 + 142 个核心测试 + 27 个宿主测试（有 DSH 环境时运行）
 npm run verify       # 类型检查 + 核心测试（不需要本机安装 DSH）
 npm run test:unit    # 只跑核心测试（普通 node）
 npm run test:host    # 只跑宿主测试（缺少 DSH 环境时跳过）
 npm run test:host:strict # 宿主测试严格模式（缺少环境即失败）
-# DSH 专项验收：显式记忆、任务检查点、会话邻近扩展、反馈
+# DSH 专项验收：自然记忆请求、任务检查点、会话邻近扩展、反馈
 node scripts/run-host-tests.mjs --strict test/host/explicit-capture.test.mjs test/host/continuity.test.mjs
 npm run package      # 构建并生成 release/ 离线包与校验和
 npm run audit:memory         # 只读体检当前记忆库
@@ -505,8 +507,8 @@ npm run check:embedding      # 向量端点连通性检查
 
 ### 测试
 
-- **138 项核心测试**（`test/*.test.mjs`）：配置归一化、显式记忆指令解析、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与读写 RPC / 归属页编辑规则（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
-- **26 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证显式记忆指令（含与自动召回并行），`continuity.test.mjs` 验证任务检查点、恢复和反馈；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
+- **142 项核心测试**（`test/*.test.mjs`）：配置归一化、明确与自然记忆表达解析及模型记录指引注册（`test/capture.test.mjs`）、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与读写 RPC / 归属页编辑规则（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
+- **27 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证明确与自然记忆请求（含与自动召回并行、模糊表达与否定请求），`continuity.test.mjs` 验证任务检查点、恢复和反馈；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘和捕获指引提示段已注册；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
 - **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（配置槽位、turn-tail、侧栏 `engram` 图标与 `main` 页面）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退、展开后的诊断与注入记录解析、记忆页统计与记录渲染 / 只读模式，并驱动有状态 hooks 走完新建、编辑、作废和删除的 RPC 请求流程。
 
 ### 打包与发布
@@ -569,7 +571,7 @@ cordis.patch.yml      插件行插入（id: dshmem，name: dsh-engram）
 dist/                 构建产物（仓库纳入，供 GitHub 直接安装）
 test/
   *.test.mjs          129 项核心测试（含 manifest 守卫、显式指令解析与会话扩展）
-host/               26 项宿主契约与插件行为测试
+host/               27 项宿主契约与插件行为测试
   calibration/        自造语料（bank / queries / profile-mix）
 scripts/
   benchmark.mjs       自造语料离线回放（单跳 / 多跳 / 时序 / 负例）
@@ -589,7 +591,7 @@ scripts/
 - **词法打分**：IDF 加权覆盖率 + 子线性压缩 + 精确加成；标定中其排名质量优于 BM25、Dice 等候选（AUC 0.915 vs 0.85–0.88）。
 - **文本规范化**：存储与渲染保留原文（含中文标点），只在匹配与指纹时做 NFKC；否则“，：”会被改成 ASCII。
 - **索引**：常驻内存、按分区懒建；10,000 条时冷建索引约 300 ms、热召回 p95 约 22–26 ms，索引常驻堆约 50 MB，足够当前规模。
-- **写入**：普通对话不会自动写入；只有用户以明确记忆指令开头时按用户原文直存，或配置并成功加载蒸馏 provider 后才有后台写入。
+- **写入**：确定性直存只对可识别的记忆请求、明显的持久偏好/项目决定触发；开启时模型也会收到指引，在用户自然表达持久偏好、纠正或项目事实时考虑调用 `memory_remember`，但普通闲聊不会由直存路径自动落盘。另可配置并成功加载蒸馏 provider 进行后台写入。
 - **任务续接**：`memory_checkpoint_save` 保存任务状态，`memory_checkpoint_resume` 按任务名召回检查点，并在预算内补入同一来源会话的邻近记录。
 - **反馈**：对 `memory_recall` 或自动注入返回的 `view.id` 调用 `memory_feedback`，只把分类和记录 id 写入审计，不保存自由文本。
 - **隐私提示**：启用向量或蒸馏时，插件激活会在 DSH 日志明确提示可能外发的数据类型；默认关闭两者时插件不发起网络调用。

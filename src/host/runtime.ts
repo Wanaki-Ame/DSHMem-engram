@@ -142,7 +142,7 @@ export class MemoryRuntime {
               extra.push(createUserMessage({
                 content: [{
                   type: 'text',
-                  text: `记忆插件已按你的明确请求保存该条记忆（${capture.kind}，${result.scope}，${result.id}@${result.rev}）。请在回复中简短确认。`,
+                  text: `记忆插件已按你的要求保存该条记忆（${capture.kind}，${result.scope}，${result.id}@${result.rev}）。请在回复中简短确认。`,
                 }],
                 source: {
                   kind: 'dshmem',
@@ -158,7 +158,7 @@ export class MemoryRuntime {
               extra.push(createUserMessage({
                 content: [{
                   type: 'text',
-                  text: '记忆插件未能自动保存这条明确指令。请尝试调用 memory_remember，并在确认工具成功后再回复用户。',
+                  text: '记忆插件未能自动保存这条记忆。请尝试调用 memory_remember，并在确认工具成功后再回复用户。',
                 }],
                 source: {
                   kind: 'dshmem',

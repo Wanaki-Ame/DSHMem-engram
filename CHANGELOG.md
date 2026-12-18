@@ -6,8 +6,9 @@
 
 ### 新增
 
-- 用户以“记住：”或“remember:”显式开头时，插件直接把用户原文保存为记忆并给当前回合附加确认；增加 `autoCaptureExplicit` 配置开关，普通消息不触发写入。
-- 增加独立的 DSH 宿主验收文件 `test/host/explicit-capture.test.mjs`，覆盖保存、确认、提交去重、只读失败和关闭开关。
+- 记忆直存扩展：除“记住：”/“remember:”外，支持“帮我记一下”“别忘了”“记得…”“以后都…”等中文自然表达和 “remember that…”“keep in mind that…”“don't forget: …”“From now on…” 等英文自然表达；明显的持久偏好与项目决定（“以后…”/“from now on…”、“我们决定…”/“We decided…”）整体归类为 `preference` / `decision`，疑问句、否定请求和空泛计划不会触发。
+- 参考 `dsh-mnemon-strategy-auto-capture` 的主动记录思路，`autoCaptureExplicit` 开启时注册系统提示段 `dshmem:capture-guidance`，引导当前模型对隐含表达的持久用户偏好、纠正或已确立项目事实考虑调用 `memory_remember`（每回合至多一条，先对比已有记忆，跳过重复、秘密、临时进展、猜测、助手自述和已由插件保存的内容，尊重“不要记住”请求）；不调用额外模型或后台 Agent。
+- 扩展 `test/capture.test.mjs` 覆盖模糊表达解析与指引注册，增加独立的 DSH 宿主验收文件 `test/host/explicit-capture.test.mjs`，覆盖保存、确认、提交去重、只读失败、关闭开关与自然表达；真实组合测试确认提示段注册。
 - 增加任务检查点 `memory_checkpoint_save` / `memory_checkpoint_resume`、来源会话邻近扩展 `sessionWindow` 和 `memory_feedback` 反馈工具。
 - 配置卡新增 `autoCaptureExplicit` 与 `sessionWindow` 开关；显式记忆指令与自动召回可在同一回合同时生效（召回先于直存评估，确认消息最后注入）。
 - 客户端可视化升级：对话回合尾部的“记忆视图”摘要改为可展开的“Engram 本回合记忆”卡片，包含预算条、视图元信息、分层计数、全部诊断码的中英说明，以及从注入快照正文解析出的记录列表。

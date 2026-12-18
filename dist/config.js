@@ -8,7 +8,8 @@
 /** Built-in defaults; the loader applies these again through the Config schema. */
 export const DEFAULTS = {
     enabled: true,
-    storage: 'domain',
+    storage: 'markdown',
+    persistSessionMemories: false,
     readOnly: false,
     defaultScope: 'project',
     allowGlobal: true,
@@ -108,7 +109,11 @@ function plain(value) {
     if (Array.isArray(value))
         return value.map(item => plain(item));
     const record = value;
-    if (typeof record.get === 'function' && typeof record.set === 'function') {
+    const keys = Object.keys(record);
+    // Whole-schema volatile wrappers from Cordis may expose only `get()`;
+    // field-level wrappers also expose `set()`.
+    if (typeof record.get === 'function'
+        && (typeof record.set === 'function' || (keys.length === 1 && keys[0] === 'get'))) {
         return plain(record.get.call(value));
     }
     const out = {};
@@ -160,6 +165,7 @@ export function resolveConfig(raw) {
         storage: input.storage === 'domain' || input.storage === 'json' || input.storage === 'markdown'
             ? input.storage
             : DEFAULTS.storage,
+        persistSessionMemories: bool(input.persistSessionMemories, DEFAULTS.persistSessionMemories),
         readOnly: bool(input.readOnly, DEFAULTS.readOnly),
         defaultScope,
         allowGlobal: bool(input.allowGlobal, DEFAULTS.allowGlobal),

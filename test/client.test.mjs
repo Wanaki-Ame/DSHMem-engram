@@ -223,6 +223,7 @@ test('the settings card renders every budget knob the host accepts', async () =>
   const value = {
     profileTokens: 128,
     autoCaptureExplicit: true,
+    persistSessionMemories: false,
     firstHitChars: 900,
     firstHitRatio: 1,
     stubChars: 40,
@@ -262,6 +263,7 @@ test('the settings card renders every budget knob the host accepts', async () =>
   }
   assert.ok(ids.includes('dshmem-profileTokens'), 'the stable-layer budget is still editable')
   assert.ok(ids.includes('dshmem-autoCaptureExplicit'), 'the explicit capture switch is editable')
+  assert.ok(ids.includes('dshmem-persistSessionMemories'), 'the session persistence switch is editable')
   assert.ok(ids.includes('dshmem-sessionWindow'), 'the session window size is editable')
   assert.ok(labels.includes('tokenCalibration'), 'labels go through the locale service')
 

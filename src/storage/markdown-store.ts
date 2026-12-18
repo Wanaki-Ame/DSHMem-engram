@@ -48,11 +48,21 @@ export function serializeRecord(record: MemoryRecord): string {
 function decode(raw: string): unknown {
   const text = raw.trim()
   if (text === '') return undefined
-  if (text.startsWith('"') || text.startsWith('[') || text.startsWith('{') || text === 'true' || text === 'false') {
+  if (text.startsWith('"') || text.startsWith('{') || text === 'true' || text === 'false') {
     try {
       return JSON.parse(text)
     } catch {
       return text
+    }
+  }
+  if (text.startsWith('[')) {
+    try {
+      return JSON.parse(text)
+    } catch {
+      if (!text.endsWith(']')) return text
+      const inner = text.slice(1, -1).trim()
+      if (inner === '') return []
+      return inner.split(',').map(item => item.trim().replace(/^['"]|['"]$/gu, '')).filter(item => item !== '')
     }
   }
   const number = Number(text)
@@ -77,6 +87,15 @@ export function parseRecord(text: string): MemoryRecord | undefined {
     const key = match[1]
     if (key === undefined) continue
     fields[key] = decode(match[2] ?? '')
+  }
+  // Accept a plain comma-separated tag list too, so hand edits do not have to
+  // preserve JSON quoting in frontmatter.
+  const tagField = fields['tags']
+  if (typeof tagField === 'string') {
+    const rawTags = tagField.trim()
+    fields['tags'] = rawTags === ''
+      ? []
+      : rawTags.split(',').map(item => item.trim().replace(/^['"]|['"]$/gu, '')).filter(item => item !== '')
   }
   const candidate = { ...fields, content: body.replace(/\n$/u, '') }
   try {
@@ -176,5 +195,3 @@ export class MarkdownStore implements RecordStore {
     // Every write is already durable; nothing to release.
   }
 }
-
-

@@ -82,6 +82,11 @@ test('volatile config wrappers resolve to plain values', { skip }, async () => {
   assert.equal(plain.vector.model, 'text-embedding-3-small')
   assert.equal(plain.autoRecallMinScore, 0.31)
   assert.equal(plain.header, '【自定义】')
+  // Whole-schema volatile wrappers can be get-only; the resolver still reads them.
+  const getOnly = resolveConfig({ get: () => ({ storage: 'domain', persistSessionMemories: true, dataRoot: 'C:\\data' }) })
+  assert.equal(getOnly.storage, 'domain')
+  assert.equal(getOnly.persistSessionMemories, true)
+  assert.equal(getOnly.dataRoot, 'C:\\data')
 })
 
 test('the memory tool definitions are accepted and their values validate', { skip }, async () => {

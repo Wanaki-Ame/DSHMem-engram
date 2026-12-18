@@ -18,8 +18,10 @@ import type { DshMemConfig } from './config.js'
 export const Config = z.object({
   enabled: z.boolean().default(true)
     .description('总开关。关闭后不注册任何工具与钩子；改动在插件重新加载后生效。'),
-  storage: z.union([z.const('markdown'), z.const('domain'), z.const('json')]).default('domain')
-    .description('持久化后端：markdown（一条一个 .md，人在 ~/.dsh/dshmem/memories 里直接读改）、domain（DSH 存储域）、json（单个 JSON 文件）。'),
+  storage: z.union([z.const('markdown'), z.const('domain'), z.const('json')]).default('markdown')
+    .description('持久化后端：默认 markdown（一条一个 .md，在 ~/.dsh/dshmem/memories 里直接读改；首次打开时自动迁移旧 domain 记录）；可选 domain（DSH 存储域）、json（单个 JSON 文件）。'),
+  persistSessionMemories: z.boolean().default(false)
+    .description('是否把 session 作用域的记忆也写入所选存储。默认关闭，只驻进程内存、会话销毁即清空；开启后跨插件重载和 DSH 重启保留，且不会在会话销毁时自动删除。'),
   readOnly: z.boolean().default(false)
     .description('只读模式：禁止写入，memory_recall 与 memory_list 仍可用。'),
   defaultScope: z.string().default('project')
@@ -95,7 +97,7 @@ export const Config = z.object({
   projectId: z.string().default('')
     .description('固定项目键。留空时按 cwd 最近的 .git 根区分项目；填写后多个目录共用一份项目记忆。'),
   dataRoot: z.string().default('')
-    .description('存储域不可用时 JSON 回退目录，默认 ~/.dsh/dshmem。'),
+    .description('Markdown 记录目录（<dataRoot>/memories）与 JSON 回退的根目录，默认 ~/.dsh/dshmem。'),
   header: z.string().default('【记忆参考】')
     .description('注入块与召回结果上方的标题行。'),
 
@@ -162,7 +164,6 @@ export const Config = z.object({
       .description('重复多少次后注入一条提醒。'),
   }).default({}).description('重复失败观察。'),
 }).volatile() as unknown as { (config: DshMemConfig): DshMemConfig }
-
 
 
 

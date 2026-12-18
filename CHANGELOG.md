@@ -15,6 +15,12 @@
 - 新增侧栏“Engram 记忆”页（`sidebar.panellist` id `engram` order 35 + `main` key `engram`）：汇总有效 / 已作废 / 已过期数量与作用域分布，支持内容 / 标签 / ID 检索、作用域 / 类型 / 状态过滤和分页加载。
 - 记忆页支持用户直接编辑：右上角“新建记忆”（内容 / 类型 / 保存到全局或已有项目分区 / 标签）、每条有效记录的“编辑”（正文 / 重要度 / 标签，带修订冲突处理）、“作废”（可选原因）和“删除”（二次确认）；作废与过期记录仅可查看，`readOnly` 配置下禁用编辑入口并展示说明。数据经认证的 Connection RPC 通道 `/dsh-engram-memory` 读写：`list` 调用 `MemoryService.inventory`（新增 `writable`、`allowGlobal`、`partitions`），`create` / `update` / `forget` 调用新增的 `rememberAsOwner` / `updateAsOwner` / `forgetAsOwner`，复用与 `memory_remember` / `memory_update` / `memory_forget` 相同的 `remember` / `update` / `forget` 规则，来源固定为 `user`。
 - 客户端清单声明 `@deepseek-ai/dsh-client-connection` 模块加载顺序依赖，页面按可选连接读写（不可用时给出可重试提示）；新增 `test/dashboard.test.mjs` 覆盖聚合、过滤、分页、归属页写入规则与 RPC 校验，并扩展 `test/client.test.mjs` 的槽位、卡片、页面渲染断言及新建 / 编辑 / 作废 / 删除交互流程测试。
+- **默认长期存储改为 Markdown**：长期记忆默认写入 `~/.dsh/dshmem/memories/<id>.md`（YAML frontmatter + 正文，一条一个可读可改的 `.md`）。首次以 Markdown 打开时自动从旧默认 DSH `domain` 存储域导入 Markdown 中不存在的 id，并写入 `<dataRoot>/.domain-migration.json` 标记只迁移一次；旧域数据保留不删除。`storage` 仍可显式设为 `domain` 或 `json`。frontmatter 手改兼容未加引号的标量与 `[tag, tag]` 标签列表，正文可直接编辑后重载。
+- **可选的会话记忆落盘**：新增 `persistSessionMemories` 配置（默认 `false`）及配置卡开关；默认仍只驻进程内存，开启后 `session` 作用域记录写入所选存储、跨插件重载与 DSH 重启恢复，且会话销毁时不自动删除（按 TTL 或显式 `memory_forget` 清理）；关闭时若存储中存在已落盘的 session 记录会告警并忽略。
+
+### 修复
+
+- 修复真实 Cordis 组合下整表 `volatile` 配置以仅暴露 `get()` 的包装传入、此前未被解包导致 profile 覆盖/配置卡设置回退默认值的问题；`storage`、`persistSessionMemories` 等配置现在会真正生效。
 
 ## [0.4.0] - 2026-12-17
 

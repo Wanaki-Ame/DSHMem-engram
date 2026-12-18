@@ -8,11 +8,75 @@ import { codeOf, identity, makeService, tempDir } from './helpers/core.mjs'
 test('storage configuration keeps explicit Markdown and uses JSON when domain is unavailable', async () => {
   const { resolveConfig } = await import('../dist/config.js')
   const { openRecordStore } = await import('../dist/storage/open-store.js')
+  assert.equal(resolveConfig({}).storage, 'markdown')
+  assert.equal(resolveConfig({}).persistSessionMemories, false)
+  assert.equal(resolveConfig({ persistSessionMemories: true }).persistSessionMemories, true)
   assert.equal(resolveConfig({ storage: 'markdown' }).storage, 'markdown')
+  const defaultRoot = tempDir()
+  const defaultStore = await openRecordStore({ get: () => undefined }, resolveConfig({ dataRoot: defaultRoot }), () => {})
+  assert.equal(defaultStore.kind, 'markdown')
+  assert.match(defaultStore.location, /memories$/u)
+  await defaultStore.close()
   const store = await openRecordStore({ get: () => undefined }, resolveConfig({ storage: 'domain', dataRoot: tempDir() }), () => {})
   assert.equal(store.kind, 'file')
   assert.match(store.location, /memories\.json$/u)
   await store.close()
+})
+
+test('default Markdown storage imports legacy storage-domain records once', async () => {
+  const { resolveConfig } = await import('../dist/config.js')
+  const { openRecordStore } = await import('../dist/storage/open-store.js')
+  const record = {
+    id: 'm1', rev: 2, kind: 'decision', scope: 'project', scopeId: 'e:\\codex\\dshmem',
+    content: '部署必须先跑 pnpm verify：失败就停。', tags: ['发布', '流程'], importance: 4,
+    createdAt: '2026-11-23T08:00:00.000Z', updatedAt: '2026-11-23T09:30:00.000Z',
+    source: 'agent-tool', sourceRef: { sessionId: 'session-a', eventSeq: 3 }, fingerprint: 'abc123',
+  }
+  const sessionRecord = {
+    ...record, id: 'm2', scope: 'session', scopeId: 'session-a', content: '会话记录', tags: [],
+  }
+  const rows = new Map([[record.id, record], [sessionRecord.id, sessionRecord]])
+  let opened = 0
+  let closed = false
+  const table = {
+    entries: () => rows.entries(),
+    get: id => rows.get(id),
+    keys: () => rows.keys(),
+    size: rows.size,
+    put: async () => {},
+    delete: async () => false,
+    deleteMany: async () => 0,
+    update: async () => { throw new Error('not used') },
+  }
+  const facility = {
+    open: async spec => {
+      opened += 1
+      assert.equal(spec.name, 'dshmem')
+      return {
+        name: 'dshmem',
+        table: name => { assert.equal(name, 'records'); return table },
+        close: async () => { closed = true },
+      }
+    },
+  }
+  const root = tempDir()
+  const warnings = []
+  const ctx = { get: name => (name === 'storageDomain' ? facility : undefined) }
+  const store = await openRecordStore(ctx, resolveConfig({ dataRoot: root }), message => warnings.push(message))
+  assert.equal(store.kind, 'markdown')
+  assert.deepEqual((await store.loadAll()).map(item => item.id).sort(), ['m1'])
+  assert.match(warnings.join('\n'), /migrated 1 record/u)
+  assert.equal(closed, true)
+  const marker = JSON.parse(await readFile(join(root, '.domain-migration.json'), 'utf8'))
+  assert.equal(marker.version, 1)
+  assert.equal(marker.imported, 1)
+  await store.close()
+
+  const reopened = await openRecordStore(ctx, resolveConfig({ dataRoot: root }), () => {})
+  assert.equal(reopened.kind, 'markdown')
+  assert.equal(opened, 1, 'the migration marker prevents reopening the legacy domain')
+  assert.deepEqual((await reopened.loadAll()).map(item => item.id).sort(), ['m1'])
+  await reopened.close()
 })
 
 test('records survive a close and reopen of the JSON store', async () => {

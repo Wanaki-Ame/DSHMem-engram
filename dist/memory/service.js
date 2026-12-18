@@ -64,17 +64,20 @@ export class MemoryService {
         if (this.initialized)
             return;
         const loaded = await this.options.store.loadAll();
-        const durable = loaded.filter(record => record.scope !== 'session');
-        const skippedSession = loaded.length - durable.length;
-        for (const record of durable)
+        const restorable = this.options.config.persistSessionMemories
+            ? loaded
+            : loaded.filter(record => record.scope !== 'session');
+        const skippedSession = loaded.length - restorable.length;
+        for (const record of restorable)
             this.rememberInMemory(record);
         this.options.audit.record({
             action: 'list',
             result: 'loaded',
-            count: durable.length,
+            count: restorable.length,
         });
         if (skippedSession > 0) {
-            this.warn(`dshmem: ignored ${skippedSession} persisted session record${skippedSession === 1 ? '' : 's'}; session memories are volatile`);
+            this.warn(`dshmem: ignored ${skippedSession} persisted session record${skippedSession === 1 ? '' : 's'}; `
+                + 'enable persistSessionMemories to load them');
         }
         this.initialized = true;
     }
@@ -829,11 +832,16 @@ export class MemoryService {
     }
     /**
      * Drop every session-scoped record of one session. Called when the session is
-     * disposed; session records were never persisted, so this is memory-only.
+     * disposed. Without `persistSessionMemories` these records are memory-only
+     * and vanish here; with persistence enabled they are retained so a resumed
+     * session (or the owner page) can still see them until explicitly forgotten
+     * or expired.
      * @param sessionId - the disposed session.
      * @returns how many records were removed.
      */
     forgetSession(sessionId) {
+        if (this.options.config.persistSessionMemories)
+            return 0;
         const partition = partitionOf('session', sessionId);
         const ids = this.partitions.get(partition);
         if (ids === undefined)
@@ -1158,7 +1166,7 @@ export class MemoryService {
     }
     /** Persist then publish: a backend failure must leave memory and index untouched. */
     async persistPut(record) {
-        if (record.scope !== 'session') {
+        if (this.shouldPersist(record)) {
             try {
                 await this.options.store.put(record);
             }
@@ -1175,7 +1183,7 @@ export class MemoryService {
         this.index.add(record);
     }
     async persistRevoke(record) {
-        if (record.scope !== 'session') {
+        if (this.shouldPersist(record)) {
             try {
                 await this.options.store.put(record);
             }
@@ -1189,7 +1197,7 @@ export class MemoryService {
         this.index.remove(record);
     }
     async persistDelete(record) {
-        if (record.scope !== 'session') {
+        if (this.shouldPersist(record)) {
             try {
                 await this.options.store.delete(record.id);
             }
@@ -1200,6 +1208,10 @@ export class MemoryService {
             }
         }
         this.dropInMemory(record.id);
+    }
+    /** Whether one record belongs in durable storage for this configuration. */
+    shouldPersist(record) {
+        return record.scope !== 'session' || this.options.config.persistSessionMemories;
     }
     rememberInMemory(record) {
         this.records.set(record.id, record);

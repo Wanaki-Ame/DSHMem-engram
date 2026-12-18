@@ -137,6 +137,29 @@ test('session records disappear when the session is disposed', { skip }, async (
   assert.equal((await host.tool('memory_list').execute({}, toolExec(agent))).total, 0)
 })
 
+test('persistSessionMemories keeps session records across activation and disposal', { skip }, async () => {
+  const dataRoot = tempDir()
+  const { apply } = await import('../../dist/index.js')
+  const host1 = createFakeHost()
+  await apply(host1.ctx, { dataRoot, autoRecall: false, persistSessionMemories: true })
+  const { agent } = makeAgent()
+  await host1.tool('memory_remember').execute(
+    { content: '本轮只验证 Windows', kind: 'scratch', scope: 'session' },
+    toolExec(agent),
+  )
+  host1.emit('session/disposed', agent.session)
+  assert.equal((await host1.tool('memory_list').execute({}, toolExec(agent))).total, 1)
+  await host1.dispose()
+
+  const host2 = createFakeHost()
+  await apply(host2.ctx, { dataRoot, autoRecall: false, persistSessionMemories: true })
+  const listed = await host2.tool('memory_list').execute({}, toolExec(agent))
+  assert.equal(listed.total, 1)
+  assert.equal(listed.items[0].scope, 'session')
+  assert.equal((await host2.tool('memory_recall').execute({ query: '验证 Windows' }, toolExec(agent))).hits.length, 1)
+  await host2.dispose()
+})
+
 test('flush waits for queued writes and dispose releases the store', { skip }, async () => {
   const host = await activate()
   const { agent } = makeAgent()

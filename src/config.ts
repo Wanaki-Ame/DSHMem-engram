@@ -16,8 +16,10 @@ export type EvictionPolicy = 'safe' | 'off'
 export interface DshMemConfig {
   /** Master switch. `false` unloads every tool and hook of this plugin. */
   enabled?: boolean
-  /** Persistence backend: the DSH storage domain by default, or Markdown/JSON files. */
+  /** Persistence backend: readable one-file-per-record Markdown by default, or the DSH storage domain / JSON files. */
   storage?: 'markdown' | 'domain' | 'json'
+  /** Persist session-scoped memories to the configured store; default false keeps them in process memory only. */
+  persistSessionMemories?: boolean
   /** Refuse every write while keeping `memory_recall` and `memory_list` usable. */
   readOnly?: boolean
   /** Scope for a write that omits `scope`. */
@@ -26,7 +28,7 @@ export interface DshMemConfig {
   allowGlobal?: boolean
   /** Inject a memory snapshot before a step that carries a fresh user request. */
   autoRecall?: boolean
-  /** Save only messages that begin with an explicit remember command. */
+  /** Save explicit or naturally phrased memory requests directly, and guide the model on fuzzy durable facts. */
   autoCaptureExplicit?: boolean
   /** Minimum lexical relevance for automatic injection (0–1). */
   autoRecallMinScore?: number
@@ -92,7 +94,7 @@ export interface DshMemConfig {
   queryAliases?: Record<string, string>
   /** Fixed project key; when set, every session of this profile shares one project scope. */
   projectId?: string
-  /** Data root for the fallback JSON store (used when the storage domain is unavailable). */
+  /** Root for Markdown records (`memories/`) and the JSON fallback store; default `~/.dsh/dshmem`. */
   dataRoot?: string
   /** Fixed header rendered above an injected memory block. */
   header?: string
@@ -154,6 +156,8 @@ export interface ResolvedConfig {
   enabled: boolean
   /** Chosen persistence backend. */
   storage: 'markdown' | 'domain' | 'json'
+  /** Whether session-scoped records are persisted instead of memory-only. */
+  persistSessionMemories: boolean
   readOnly: boolean
   defaultScope: DefaultScope
   allowGlobal: boolean
@@ -231,7 +235,8 @@ export interface ResolvedConfig {
 /** Built-in defaults; the loader applies these again through the Config schema. */
 export const DEFAULTS: ResolvedConfig = {
   enabled: true,
-  storage: 'domain',
+  storage: 'markdown',
+  persistSessionMemories: false,
   readOnly: false,
   defaultScope: 'project',
   allowGlobal: true,
@@ -338,7 +343,11 @@ function plain<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value
   if (Array.isArray(value)) return value.map(item => plain(item)) as unknown as T
   const record = value as unknown as Record<string, unknown> & Partial<VolatileLike>
-  if (typeof record.get === 'function' && typeof record.set === 'function') {
+  const keys = Object.keys(record)
+  // Whole-schema volatile wrappers from Cordis may expose only `get()`;
+  // field-level wrappers also expose `set()`.
+  if (typeof record.get === 'function'
+    && (typeof record.set === 'function' || (keys.length === 1 && keys[0] === 'get'))) {
     return plain((record.get as () => unknown).call(value) as T)
   }
   const out: Record<string, unknown> = {}
@@ -388,6 +397,7 @@ export function resolveConfig(raw: DshMemConfig | undefined): ResolvedConfig {
     storage: input.storage === 'domain' || input.storage === 'json' || input.storage === 'markdown'
       ? input.storage
       : DEFAULTS.storage,
+    persistSessionMemories: bool(input.persistSessionMemories, DEFAULTS.persistSessionMemories),
     readOnly: bool(input.readOnly, DEFAULTS.readOnly),
     defaultScope,
     allowGlobal: bool(input.allowGlobal, DEFAULTS.allowGlobal),
@@ -462,8 +472,6 @@ export function resolveConfig(raw: DshMemConfig | undefined): ResolvedConfig {
     },
   }
 }
-
-
 
 
 

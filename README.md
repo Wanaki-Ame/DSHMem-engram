@@ -45,11 +45,12 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 | 插件行 id / profile 覆盖 id | `dshmem` |
 | 工具名 | 五个基础 `memory_*` 工具，以及 `memory_checkpoint_save`、`memory_checkpoint_resume`、`memory_feedback` |
 | 存储域 / 设置命名空间 | `dshmem` |
-| 数据目录 | `~/.dsh/dshmem`（Markdown / JSON 后端与回退）；存储域在 `~/.dsh/storages/dshmem/` |
+| 数据目录 | `~/.dsh/dshmem`（默认 Markdown 记录在 `memories/`；JSON 回退也在此）；旧存储域 `~/.dsh/storages/dshmem/` 仅作首次自动迁移来源 |
 
 ### 升级
 
 - **从较早版本升级**：如果 profile 中还没有 `dsh-engram` 依赖，移除旧插件条目后按“安装”重新添加即可；`cordis.patch.yml` 中按 `id: dshmem` 写的配置覆盖继续生效，数据、设置与工具名不变。
+- **默认存储改为 Markdown**：首次以默认配置激活时，会在 `~/.dsh/dshmem/memories/` 导入旧默认 `domain` 存储域中尚未存在于 Markdown 的记录，并写入 `<dataRoot>/.domain-migration.json` 标记；旧域数据保留不删。想继续使用存储域可在 profile 把 `storage` 显式设为 `domain`。
 - **DSH 升级到 0.3.0**：`engines.dsh` 已覆盖 `0.3.x`（`includePrerelease` 匹配，包含 `0.3.0-rc.2`）。DSH 0.3.0 的 CLI / 源码运行要求 Node `^24.22.3 || >=26.13.1`（桌面版内置 Node 24.22.3）；本插件自身 `engines.node` 为 `>=22.19.0`，但开发与测试建议使用 Node 24。
 - **0.2.x 兼容**：`engines.dsh` 仍允许 `0.2.2-rc.2` 起的 0.2.x；客户端保留了旧版 props 回退。本轮实机验证基于 DSH 0.3.0-rc.2，0.2.x 未在本轮重新做实机会话回归。
 
@@ -130,7 +131,7 @@ memory_recall    query="怎么运行测试"
 
 | 作用域 | 分区标识 | 规则 |
 |---|---|---|
-| `session` | 当前会话 id | 只驻内存；会话销毁或插件重载即清空；`scratch` 只能用这一级 |
+| `session` | 当前会话 id | 默认只驻内存；会话销毁或插件重载即清空；`scratch` 只能用这一级。将 `persistSessionMemories` 设为 `true` 后写入所选存储，跨重载/重启加载，且会话销毁时保留（需 `memory_forget` 或 TTL 清理） |
 | `project` | 会话 cwd 最近的仓库根（无 `.git` 时取规范化 cwd） | 默认写入级别；同一仓库子目录共享；不同路径的同名项目隔离 |
 | `global` | `global` | 整个 profile 可见；写入必须显式指定；多人共享 profile 时用 `allowGlobal: false` 关闭 |
 
@@ -298,11 +299,12 @@ memory_recall    query="怎么运行测试"
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `enabled` | `true` | 总开关；关闭后不注册任何工具与钩子 |
-| `storage` | `domain` | 持久化后端：`domain`（宿主存储域）、`markdown`（一条一个 `.md`）、`json`（单个 JSON 文件） |
+| `storage` | `markdown` | 持久化后端：`markdown`（默认，一条一个 `.md`，在 `<dataRoot>/memories` 里直接读改）、`domain`（宿主存储域）、`json`（单个 JSON 文件） |
+| `persistSessionMemories` | `false` | 是否把 `session` 作用域记录写入所选存储；默认只驻内存，开启后跨插件重载/DSH 重启保留且会话销毁时不自动删除 |
 | `readOnly` | `false` | 只读模式：禁止写入；recall、list 与自动召回仍可用 |
 | `defaultScope` | `project` | 写入未指定 `scope` 时的级别 |
 | `allowGlobal` | `true` | 是否允许 `global` 作用域写入 |
-| `dataRoot` | `""`（→ `~/.dsh/dshmem`） | Markdown / JSON 后端与存储域回退的数据根目录 |
+| `dataRoot` | `""`（→ `~/.dsh/dshmem`） | Markdown 记录目录（`<dataRoot>/memories`）与 JSON 回退的数据根目录 |
 | `projectId` | `""` | 固定项目键；留空时按 cwd 最近的 `.git` 根区分项目 |
 | `header` | `【记忆参考】` | 注入块与召回结果上方的标题行 |
 
@@ -385,9 +387,33 @@ memory_recall    query="怎么运行测试"
 
 | `storage` | 位置 / 格式 | 说明 |
 |---|---|---|
-| `domain`（默认） | 宿主存储域 `dshmem` 的 `records` 表，一条一个文档（`per-record`），通常位于 `~/.dsh/storages/dshmem/records/<id>.json` | 损坏的单条文档按 `backup-and-skip` 移出并记录日志，不拖垮整库；存储域不可用时回退 JSON |
-| `markdown` | `${dataRoot}/memories/<id>.md`（默认 `~/.dsh/dshmem/memories/`） | 一条记忆一个 `.md` 文件，YAML frontmatter 存结构化字段，正文原文照录；便于直接阅读、`grep`、手改和进 git。旧 `memories.json` 首次打开时自动导入并改名为 `memories.json.migrated` |
+| `markdown`（默认） | `${dataRoot}/memories/<id>.md`（默认 `~/.dsh/dshmem/memories/`） | 一条记忆一个 `.md` 文件，YAML frontmatter 存结构化字段，正文原文照录；便于直接阅读、`grep`、手改和进 git。首次打开时自动导入旧 `memories.json`（改名为 `memories.json.migrated`），并从旧默认 `domain` 存储域合并缺失 id 的记录（写 `.domain-migration.json` 标记，旧域数据保留）。手改 frontmatter 支持未加引号的标量与 `[tag, tag]` 标签列表 |
+| `domain` | 宿主存储域 `dshmem` 的 `records` 表，一条一个文档（`per-record`），通常位于 `~/.dsh/storages/dshmem/records/<id>.json` | 显式选择时使用；损坏的单条文档按 `backup-and-skip` 移出并记录日志，不拖垮整库；存储域不可用时回退 JSON |
 | `json` | `${dataRoot}/memories.json`（默认 `~/.dsh/dshmem/memories.json`） | 临时文件 + fsync + 原子重命名；写入失败不会产生“假成功”；损坏文件保留原样并在错误信息里给出路径 |
+
+默认 Markdown 文件示例（正文可直接编辑）：
+
+```markdown
+---
+id: "m1kgwmjr134"
+rev: 1
+kind: "fact"
+scope: "project"
+scopeId: "e:\\codex\\dshmem"
+importance: 4
+tags: ["评测"]
+source: "agent-tool"
+sourceRef: {"sessionId":"session-a"}
+createdAt: "2026-11-23T12:36:50.069Z"
+updatedAt: "2026-11-23T12:36:50.069Z"
+fingerprint: "..."
+---
+
+LongMemEval 难切片（12 题、每题约 300 条正文）：……
+```
+
+- 手改正文或 frontmatter 后重载插件即可生效；`id`、`rev`、`fingerprint` 等内部字段建议保留。通过 Engram 记忆页或工具修改时仍走版本检查与原子写入。
+- 从旧默认 `domain` 升级：首次以 Markdown 打开时会导入旧域中尚未存在于 Markdown 的 id，并写入 `<dataRoot>/.domain-migration.json`；之后不再重复导入，旧域数据不删除。若显式把 `storage` 设回 `domain`，则继续读取旧域。
 
 ### 写一致性与容错
 
@@ -398,6 +424,7 @@ memory_recall    query="怎么运行测试"
 ### 生命周期与治理
 
 - **TTL**：过期记录在所有读路径立即不可见，但仍占位，直到被容量回收。
+- **会话记录**：默认只驻进程内存；`persistSessionMemories: true` 时与长期记录写入同一存储，跨插件重载/DSH 重启恢复，会话销毁不自动删除，按 TTL 或显式 `memory_forget` 清理。
 - **容量**：达到 `maxRecordsPerScope` 时，`safe` 策略按“过期 → 作废 → 超龄 scratch”回收；没有可回收对象时返回 `CAPACITY_REACHED`，不会静默删除有效事实。
 - **去重**：同分区、同类型、同规范化正文直接返回既有记录；正文近似（字符二元组 Jaccard ≥ 阈值）只提示复核，仍然各自保存。
 - **作废**：`memory_forget({mode:"invalidate"})` 或 `memory_update({invalidate:true})` 保留记录用于审计，但从所有读路径消失；`memory_list({includeInvalidated:true})` 可查看。
@@ -489,7 +516,7 @@ export default {
 ```powershell
 npm run typecheck    # 类型检查（tsc --noEmit）
 npm run build        # 输出 dist/（noEmitOnError，失败不写半成品）
-npm test             # 构建 + 142 个核心测试 + 27 个宿主测试（有 DSH 环境时运行）
+npm test             # 构建 + 146 个核心测试 + 28 个宿主测试（有 DSH 环境时运行）
 npm run verify       # 类型检查 + 核心测试（不需要本机安装 DSH）
 npm run test:unit    # 只跑核心测试（普通 node）
 npm run test:host    # 只跑宿主测试（缺少 DSH 环境时跳过）
@@ -507,8 +534,8 @@ npm run check:embedding      # 向量端点连通性检查
 
 ### 测试
 
-- **142 项核心测试**（`test/*.test.mjs`）：配置归一化、明确与自然记忆表达解析及模型记录指引注册（`test/capture.test.mjs`）、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、存储后端、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与读写 RPC / 归属页编辑规则（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
-- **27 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证明确与自然记忆请求（含与自动召回并行、模糊表达与否定请求），`continuity.test.mjs` 验证任务检查点、恢复和反馈；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认记录以 `dshmem/records/<id>.json` 落盘和捕获指引提示段已注册；`contracts.test.mjs` 额外用 `evaluatePluginCompatibility` 验证当前 manifest 接受运行中的 DSH 版本。
+- **146 项核心测试**（`test/*.test.mjs`）：配置归一化与 get-only volatile 包装解包、明确与自然记忆表达解析及模型记录指引注册（`test/capture.test.mjs`）、默认 Markdown 存储与旧 `domain` 一次性迁移、`persistSessionMemories` 会话记录持久化、手改 frontmatter 兼容（`test/markdown-store.test.mjs` / `test/store.test.mjs` / `test/service.test.mjs`）、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与读写 RPC / 归属页编辑规则（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
+- **28 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证明确与自然记忆请求（含与自动召回并行、模糊表达与否定请求），`continuity.test.mjs` 验证任务检查点、恢复和反馈，`plugin.test.mjs` 覆盖会话记录默认清理与 `persistSessionMemories` 跨激活保留；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认显式 `storage: "domain"` 下记录以 `dshmem/records/<id>.json` 落盘和捕获指引提示段已注册；`contracts.test.mjs` 额外验证 get-only volatile 配置解包并用 `evaluatePluginCompatibility` 检查当前 manifest 接受运行中的 DSH 版本。
 - **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（配置槽位、turn-tail、侧栏 `engram` 图标与 `main` 页面）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退、展开后的诊断与注入记录解析、记忆页统计与记录渲染 / 只读模式，并驱动有状态 hooks 走完新建、编辑、作废和删除的 RPC 请求流程。
 
 ### 打包与发布
@@ -570,8 +597,8 @@ locale/               en / zh 显示元信息
 cordis.patch.yml      插件行插入（id: dshmem，name: dsh-engram）
 dist/                 构建产物（仓库纳入，供 GitHub 直接安装）
 test/
-  *.test.mjs          129 项核心测试（含 manifest 守卫、显式指令解析与会话扩展）
-host/               27 项宿主契约与插件行为测试
+*.test.mjs          146 项核心测试（含 manifest 守卫、自然记忆请求解析、存储迁移与会话持久化）
+host/               28 项宿主契约与插件行为测试
   calibration/        自造语料（bank / queries / profile-mix）
 scripts/
   benchmark.mjs       自造语料离线回放（单跳 / 多跳 / 时序 / 负例）

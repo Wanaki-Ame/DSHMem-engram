@@ -139,6 +139,62 @@ test('session records are invisible to another session and vanish on disposal', 
   assert.equal(afterDispose.hits.length, 0)
 })
 
+test('persistSessionMemories keeps session records across restarts and session disposal', async () => {
+  const store = new MemoryStore()
+  const first = await makeService({ store, config: { persistSessionMemories: true } })
+  const created = await first.service.remember(identity(), {
+    content: '本轮只验证 Windows', kind: 'scratch', scope: 'session', source: 'agent-tool', sessionId: 'session-a',
+  })
+  assert.equal(store.puts, 1)
+  assert.equal(first.service.forgetSession('session-a'), 0, 'persisted session records survive session disposal')
+  const updated = await first.service.update(identity(), {
+    memoryId: created.id, expectedRev: created.rev, content: '更新后的会话记忆',
+    source: 'user', sessionId: 'session-a',
+  })
+  assert.equal(store.puts, 2)
+  await first.service.close()
+
+  const second = await makeService({ store, config: { persistSessionMemories: true } })
+  const hit = await second.service.recall(identity(), { query: '更新后的会话记忆' })
+  assert.equal(hit.hits.length, 1)
+  assert.equal(hit.hits[0].id, created.id)
+  const revoked = await second.service.forget(identity(), {
+    memoryId: created.id, expectedRev: updated.rev, mode: 'invalidate',
+    source: 'user', sessionId: 'session-a',
+  })
+  assert.equal(revoked.status, 'invalidated')
+  assert.equal(store.puts, 3)
+  await second.service.close()
+
+  const third = await makeService({ store, config: { persistSessionMemories: true } })
+  assert.equal((await third.service.recall(identity(), { query: '更新后的会话记忆' })).hits.length, 0)
+  const inventory = third.service.inventory({ includeInvalidated: true })
+  assert.equal(inventory.items.find(item => item.id === created.id)?.status, 'invalidated')
+  await third.service.close()
+})
+
+test('session records stay memory-only by default and warn when persisted ones are ignored', async () => {
+  const store = new MemoryStore()
+  const off = await makeService({ store })
+  await off.service.remember(identity(), {
+    content: '默认不落盘的会话记录', kind: 'scratch', scope: 'session', source: 'agent-tool', sessionId: 'session-a',
+  })
+  assert.equal(store.puts, 0)
+  await off.service.close()
+
+  const persisted = await makeService({ store, config: { persistSessionMemories: true } })
+  await persisted.service.remember(identity(), {
+    content: '落盘后的会话记录', kind: 'scratch', scope: 'session', source: 'agent-tool', sessionId: 'session-a',
+  })
+  await persisted.service.close()
+
+  const warnings = []
+  const strictOff = await makeService({ store, warn: message => warnings.push(message) })
+  assert.equal((await strictOff.service.recall(identity(), { query: '落盘后的会话记录' })).hits.length, 0)
+  assert.ok(warnings.some(message => /enable persistSessionMemories/u.test(message)))
+  await strictOff.service.close()
+})
+
 test('scratch memories must stay session-scoped', async () => {
   const { service } = await makeService()
   const error = await service.remember(identity(), { content: '临时笔记', kind: 'scratch', source: 'agent-tool', sessionId: 'session-a' })

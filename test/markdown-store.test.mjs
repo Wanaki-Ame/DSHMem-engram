@@ -65,3 +65,16 @@ test('a legacy JSON document is imported once and parked', async () => {
   const migrated = await readFile(join(root, 'memories.json.migrated'), 'utf8')
   assert.match(migrated, /m1/)
 })
+
+test('hand-edited Markdown frontmatter accepts unquoted tags and scalars', () => {
+  const original = serializeRecord(record)
+  const loose = original
+    .replace('tags: ["发布", "流程"]', 'tags: [发布, 流程]')
+    .replace('scope: "project"', 'scope: project')
+  const parsed = parseRecord(loose)
+  assert.deepEqual(parsed.tags, ['发布', '流程'])
+  assert.equal(parsed.scope, 'project')
+  assert.deepEqual(parseRecord(loose.replace('tags: [发布, 流程]', 'tags: 发布, 流程')).tags, ['发布', '流程'])
+  const editedBody = parseRecord(original.replace('部署必须先跑 pnpm verify：失败就停。', '手改后的正文'))
+  assert.equal(editedBody.content, '手改后的正文')
+})

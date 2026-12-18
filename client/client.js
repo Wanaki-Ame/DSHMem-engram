@@ -72,6 +72,7 @@ window.__ModuleLoader__.load({
       vector: '向量召回（可选）',
       autoRecall: '自动注入记忆',
       autoCaptureExplicit: '记忆指令直存（明确与自然表达）',
+      persistSessionMemories: '持久化会话记忆（session 落盘）',
       autoProfile: '注入稳定偏好与项目决策',
       profileTopK: '稳定记忆条数',
       profileTokens: '稳定记忆 token 预算',
@@ -238,6 +239,7 @@ window.__ModuleLoader__.load({
       vector: 'Vector recall (optional)',
       autoRecall: 'Inject memories automatically',
       autoCaptureExplicit: 'Save explicit and natural remember requests directly',
+      persistSessionMemories: 'Persist session memories to disk',
       autoProfile: 'Inject stable preferences and project decisions',
       profileTopK: 'Stable memory count',
       profileTokens: 'Stable memory token budget',
@@ -403,6 +405,7 @@ window.__ModuleLoader__.load({
         fields: [
           { path: ['autoRecall'], label: 'autoRecall', type: 'boolean' },
           { path: ['autoCaptureExplicit'], label: 'autoCaptureExplicit', type: 'boolean' },
+          { path: ['persistSessionMemories'], label: 'persistSessionMemories', type: 'boolean' },
           { path: ['autoProfile'], label: 'autoProfile', type: 'boolean' },
           { path: ['profileTopK'], label: 'profileTopK', type: 'number', min: 1, max: 10 },
           { path: ['profileTokens'], label: 'profileTokens', type: 'number', min: 0, max: 512 },

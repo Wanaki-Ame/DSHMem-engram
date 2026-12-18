@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml/badge.svg)](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml)
 
-A long-term memory plugin for DeepSeek Harness. Engram treats every memory injection as a replayable, auditable "compiled result": within the token budget it selects memories, renders them into a block, and hands the budget, layers, drops, degradation diagnostics, and a stable view id to the host and UI.
+A long-term memory plugin for DeepSeek Harness, also available as a standalone MCP-compatible stdio server. Engram treats every memory injection as a replayable, auditable "compiled result": within the token budget it selects memories, renders them into a block, and hands the budget, layers, drops, degradation diagnostics, and a stable view id to the host and UI.
 
 - Current version: **0.4.0**; for changes see [CHANGELOG.md](CHANGELOG.md)
 - Tested / validated host: **DSH 0.3.0-rc.2**; `engines.dsh`: `>=0.2.2-rc.2 <0.4.0-0`
@@ -17,6 +17,7 @@ Zero external services by default: local records + an n-gram inverted index + to
 ## Features at a Glance
 
 - **Memory and task tools**: five core memory tools plus `memory_checkpoint_save` / `memory_checkpoint_resume` / `memory_feedback`, with stable error codes, optimistic version checks, and traceable feedback.
+- **MCP server**: the same memory and task tools are available as a standalone MCP stdio server (`engram-mcp` / `dist/mcp/cli.js`) for MCP-compatible agents; it shares the default `~/.dsh/dshmem` Markdown store and sends MCP instructions that guide the agent to use the memory tools when appropriate.
 - **Direct memory-command capture and natural-expression capture**: when users make memory requests explicitly or naturally — such as “记住：”, “帮我记一下”, “别忘了”, “remember that”, or “keep in mind that” — the plugin saves the original text directly and confirms it; durable preferences of the form “以后都… / from now on…” and project decisions of the form “我们决定… / we decided…” are also saved directly and classified automatically. When enabled, the plugin also registers a lightweight capture guidance with the system prompt, so the current model considers calling `memory_remember` for genuinely implicit durable preferences, corrections, or project facts; ordinary chit-chat is not written deterministically by direct capture.
 - **Three scopes**: `session` → `project` → `global`; recall and by-id operations use the same visibility check.
 - **Automatic recall**: injected once before each new real user input, deduplicated by message id; tool loops, retries, and rejected steps neither repeat nor swallow recall.
@@ -46,6 +47,7 @@ The identifiers used by the plugin are as follows (kept stable across upgrades):
 | Package / bundle name | `dsh-engram` |
 | Plugin row id / profile override id | `dshmem` |
 | Tool names | The five core `memory_*` tools, plus `memory_checkpoint_save`, `memory_checkpoint_resume`, and `memory_feedback` |
+| MCP entry / command | `dist/mcp/cli.js` / `engram-mcp` (stdio, newline-delimited JSON-RPC 2.0) |
 | Storage domain / settings namespace | `dshmem` |
 | Data directory | `~/.dsh/dshmem` (default Markdown records in `memories/`; the JSON fallback is here too); the legacy storage domain `~/.dsh/storages/dshmem/` only serves as the source for the first automatic migration |
 
@@ -128,6 +130,82 @@ With `autoCaptureExplicit` enabled (the default), the plugin also registers a sh
 The `topK` and `maxTokens` of `memory_recall` can only tighten the configured budget, never exceed it. `memory_list` previews are truncated; use `memory_recall` when you need the full body.
 
 Write failures use stable error codes: `SCOPE_UNAVAILABLE`, `INVALID_INPUT`, `REV_CONFLICT`, `DUPLICATE_MEMORY`, `CAPACITY_REACHED`, `READ_ONLY`, `NOT_FOUND`, `STORE_ERROR`, `CLOSED`, `PROVIDER_UNAVAILABLE`. All write operations require `expectedRev`; only one concurrent correction can succeed.
+
+## MCP Server (MCP-Compatible Agents)
+
+The same Engram memory can also run outside DSH as a standalone **MCP (Model Context Protocol) stdio server** for MCP-compatible agents (Claude Desktop, Cursor, Claude Code, Codex, and others). The DSH plugin and the MCP server share the memory format, tool behavior, and default data directory:
+
+- **Entrypoint**: `dist/mcp/cli.js`; the `package.json` `bin` is `engram-mcp`. From a source checkout, run `npm install && npm run build` first (the only runtime dependency is `zod`), or use `npm run mcp -- --data-root ...`; an extracted offline bundle also needs `npm install` first.
+- **Transport**: stdio with newline-delimited JSON-RPC 2.0; stdout carries protocol messages only, while diagnostics go to stderr.
+- **Protocol versions**: supports and echoes `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`, and `2024-10-07`; clients that only send the newer `server/discover` probe receive method-not-found and fall back to the compatible `initialize` handshake.
+- **Default data root**: `~/.dsh/dshmem` (the same default Markdown store as the DSH plugin), overridable with `--data-root`. The standalone server does not require a DSH installation and does not read the DSH profile config; pass full configuration through `--config <json>`.
+
+### Client Configuration Example
+
+Add this to an MCP client that accepts `mcpServers` (adjust paths for your machine):
+
+```json
+{
+  "mcpServers": {
+    "engram": {
+      "command": "node",
+      "args": [
+        "C:\\path\\to\\DSHMem\\dist\\mcp\\cli.js",
+        "--data-root",
+        "C:\\Users\\you\\.dsh\\dshmem"
+      ],
+      "env": {
+        "ENGRAM_SESSION_ID": "my-agent"
+      }
+    }
+  }
+}
+```
+
+- The client's working directory determines the `project` scope project key (the repository root); use `--cwd` / `ENGRAM_CWD` to override it.
+- Once the package is installed or linked, `engram-mcp` can be invoked directly; from a repository checkout use `node .../dist/mcp/cli.js`.
+- By default it reads and writes the same Markdown files under `~/.dsh/dshmem` as the DSH plugin; pass another `--data-root` to give MCP its own memory store.
+
+### Exposed Tools
+
+The MCP server registers the same eight tools as the DSH plugin: `memory_remember`, `memory_recall`, `memory_update`, `memory_forget`, `memory_list`, `memory_checkpoint_save`, `memory_checkpoint_resume`, and `memory_feedback`. Arguments, semantics, and error codes match [Memory and Task Tools](#memory-and-task-tools); the text returned by `memory_recall` and `memory_checkpoint_resume` ends with `view:<id>` (and token usage for recall) so clients can call `memory_feedback`. Validation failures, read-only mode, scope failures, and version conflicts are returned as MCP tool results with `isError: true`.
+
+The `instructions` in the initialize result tell the agent to call `memory_recall` before asking the user to repeat a decision, command, path, or preference, or when the user refers to an earlier session, and to consider `memory_remember` when the user states a durable preference, correction, established project fact, or decision (at most one per turn, after deduplication, skipping secrets/transient progress/guesses, and respecting "don't remember"). The server itself records no ordinary conversation and starts no extra background model; memory is read or written only when the agent calls the tools above.
+
+### Command Line and Configuration
+
+| Flag | Environment variable | Description |
+|---|---|---|
+| `--config <file>` | `ENGRAM_CONFIG` | JSON config file containing any `DshMemConfig` fields (e.g. `dataRoot`, `defaultScope`, `readOnly`, `persistSessionMemories`, `vector`) |
+| `--data-root <dir>` | `ENGRAM_DATA_ROOT` | Data root; defaults to `~/.dsh/dshmem` |
+| `--storage <backend>` | `ENGRAM_STORAGE` | `markdown` (default) or `json`; `domain` warns and falls back to JSON when no DSH host is present |
+| `--cwd <dir>` | `ENGRAM_CWD` | Working directory used for project scope; defaults to the process cwd |
+| `--session-id <id>` | `ENGRAM_SESSION_ID` | Session id used for `session` scope and source records; defaults to `mcp-<pid>` |
+| `--project-id <id>` | `ENGRAM_PROJECT_ID` | Fixed project key overriding repository-root detection |
+| `--read-only` | `ENGRAM_READ_ONLY` | Read-only: refuses writes while keeping recall and list available |
+| `--persist-session-memories` | `ENGRAM_PERSIST_SESSION_MEMORIES` | Persist `session` records as well (they are process-memory only by default) |
+| `-h, --help` / `-v, --version` | — | Help / version |
+
+Example JSON config (with optional vector recall; key precedence matches the DSH config: `apiKey` > `apiKeyFile` > `apiKeyEnv`, default environment variable `DSHMEM_EMBEDDING_KEY`):
+
+```json
+{
+  "dataRoot": "C:\\Users\\you\\.dsh\\dshmem",
+  "defaultScope": "project",
+  "vector": {
+    "enabled": true,
+    "baseUrl": "https://api.openai.com/v1",
+    "model": "text-embedding-3-small",
+    "apiKeyEnv": "DSHMEM_EMBEDDING_KEY"
+  }
+}
+```
+
+Notes:
+
+- Only the stdio transport is provided; there is no Streamable HTTP server. Repository tests cover the MCP handshake, `tools/list`, `tools/call`, argument/read-only/scope errors, JSON config/environment/CLI precedence, the stdio CLI process, and Markdown persistence; a connection was also verified against the official MCP TypeScript client SDK 2.2.0 (falling back from `server/discover` to `initialize`).
+- When used alongside the DSH plugin, each side keeps its own in-memory index: files written by MCP become visible to the DSH plugin after a reload, while in-memory DSH writes are not pushed to an already-running MCP process. The Markdown/JSON backends have no cross-process write lock, so use one writer at a time or give MCP a separate `dataRoot`.
+- By default `session` records stay in MCP process memory; keeping them across MCP process restarts requires `persistSessionMemories` and a fixed `--session-id`.
 
 ## Scopes
 
@@ -518,7 +596,7 @@ With `observe.toolErrors: true`, when the same tool fails with the same error `t
 ```powershell
 npm run typecheck    # type check (tsc --noEmit)
 npm run build        # outputs dist/ (noEmitOnError; writes nothing on failure)
-npm test             # build + 146 core tests + 28 host tests (run when DSH env is available)
+npm test             # build + 151 core tests + 28 host tests (run when DSH env is available)
 npm run verify       # type check + core tests (no local DSH install needed)
 npm run test:unit    # core tests only (plain node)
 npm run test:host    # host tests only (skipped when DSH env is missing)
@@ -532,11 +610,12 @@ npm run benchmark            # offline replay on the self-built corpus
 npm run profile-budget -- --records 5000 --queries 200   # synthetic large-corpus layered budget experiment
 npm run score-decay          # scoreDecay calibration: 16-question replay + calibration corpus
 npm run check:embedding      # vector endpoint connectivity check
+npm run mcp -- --data-root ~/.dsh/dshmem   # run as a standalone MCP stdio server
 ```
 
 ### Tests
 
-- **146 core tests** (`test/*.test.mjs`): config normalization and get-only volatile wrapper unwrapping, explicit and natural memory-expression parsing and model capture-guidance registration (`test/capture.test.mjs`), default Markdown storage and one-time migration from the legacy `domain`, `persistSessionMemories` session-record persistence, hand-edited frontmatter compatibility (`test/markdown-store.test.mjs` / `test/store.test.mjs` / `test/service.test.mjs`), retrieval and scoring, session proximity expansion, token budget / tiers / disclosure, view id and diagnostics, deduplication and invalidation, capacity reclamation, distillation and the vector channel, client contracts, memory-page aggregation and read/write RPC / owner-page editing rules (`test/dashboard.test.mjs`), manifest guards (`test/manifest.test.mjs`), etc.; all run under plain Node and do not depend on a DSH installation.
+- **151 core tests** (`test/*.test.mjs`): config normalization and get-only volatile wrapper unwrapping, explicit and natural memory-expression parsing and model capture-guidance registration (`test/capture.test.mjs`), default Markdown storage and one-time migration from the legacy `domain`, `persistSessionMemories` session-record persistence, hand-edited frontmatter compatibility (`test/markdown-store.test.mjs` / `test/store.test.mjs` / `test/service.test.mjs`), MCP protocol handshake and `server/discover` fallback, the eight MCP tools and their error/read-only behavior, JSON config/environment/CLI precedence, the stdio CLI process and Markdown persistence (`test/mcp.test.mjs`), retrieval and scoring, session proximity expansion, token budget / tiers / disclosure, view id and diagnostics, deduplication and invalidation, capacity reclamation, distillation and the vector channel, client contracts, memory-page aggregation and read/write RPC / owner-page editing rules (`test/dashboard.test.mjs`), manifest guards (`test/manifest.test.mjs`), etc.; all run under plain Node and do not depend on a DSH installation.
 - **28 host tests** (`test/host/*.test.mjs`): through the resolve hook in `test/host/bootstrap.mjs`, load the real `defineTool`, `createUserMessage`, `defineDomain`, and `evaluatePluginCompatibility` directly from the installed DSH. `explicit-capture.test.mjs` verifies explicit and natural memory requests (including running in parallel with automatic recall, ambiguous expressions, and negative requests); `continuity.test.mjs` verifies task checkpoints, resume, and feedback; `plugin.test.mjs` covers default cleanup of session records and `persistSessionMemories` retention across activations. Among them, `runtime.test.mjs` starts a real Cordis composition (storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native), mounts the plugin the way a profile does, calls memory tools through the real tool registry, triggers the real `agent/pre-step` waterfall, and confirms that records are written to disk as `dshmem/records/<id>.json` under explicit `storage: "domain"` and that the capture-guidance prompt section is registered; `contracts.test.mjs` additionally verifies get-only volatile config unwrapping and uses `evaluatePluginCompatibility` to check that the current manifest accepts the running DSH version.
 - **Client**: `test/client.test.mjs` uses a lightweight React mock to check module id = package name, slot registration (config slot, turn-tail, sidebar `engram` icon and `main` page), owner `ConfigPageForm` reading, the turn-tail's `useChat` context-node reading and legacy fallback, expanded diagnostics and injected-record parsing, memory-page stats and record rendering / read-only mode, and drives stateful hooks through the full RPC request flow for create, edit, invalidate, and delete.
 
@@ -556,7 +635,7 @@ Outputs to `release/` (ignored in `.gitignore`, not committed to the repository)
 | `SHA256SUMS.txt` | SHA-256 checksums of both archives |
 | `RELEASE_NOTES.md` | The current version's CHANGELOG section + installation instructions |
 
-`scripts/package.mjs` validates the required runtime entries (`dist/index.js`, `client/client.js`, `cordis.patch.yml`, locale, icon, etc.) and confirms the tarball contains no `src/` or `test/`.
+`scripts/package.mjs` validates the required runtime entries (`dist/index.js`, `dist/mcp/cli.js`, `client/client.js`, `cordis.patch.yml`, locale, icon, etc.) and confirms the tarball contains no `src/` or `test/`.
 
 The repository includes the `dist/` build output, so it can be installed directly from the GitHub repo; release packages contain only runtime files such as `dist/` and `client/`, not `src/` or `test/`. GitHub Actions:
 
@@ -594,12 +673,19 @@ src/
   governance/          Capacity reclamation, audit
   providers/           Provider contract, lazy loading, vector channel, distillation, bounded queue
   tools/definitions.ts Memory and task tool definitions and rendering
+  mcp/
+    server.ts          MCP protocol core: JSON-RPC 2.0, initialize, tools/list, tools/call
+    tools.ts           Argument schemas, execution, and text rendering for the eight MCP tools
+    runtime.ts         Standalone MCP runtime: config, store, vector channel, identity, and tools
+    options.ts         JSON config / ENGRAM_* environment / CLI flag merging
+    stdio.ts           Newline-delimited JSON-RPC stdio transport
+    cli.ts             engram-mcp executable entrypoint (package.json bin)
 client/client.js       Browser half: config card + turn-tail memory view (module id = dsh-engram)
 locale/               en / zh display metadata
 cordis.patch.yml       Plugin row insertion (id: dshmem, name: dsh-engram)
-dist/                  Build output (committed in the repo for direct GitHub install)
+dist/                  Build output (committed in the repo for direct GitHub install; includes dist/mcp/cli.js)
 test/
-*.test.mjs            146 core tests (including manifest guards, natural memory request parsing, storage migration and session persistence)
+*.test.mjs            151 core tests (including manifest guards, MCP protocol/tools/CLI, natural memory request parsing, storage migration and session persistence)
 host/                 28 host contract and plugin behavior tests
   calibration/        Self-built corpus (bank / queries / profile-mix)
 scripts/

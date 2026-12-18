@@ -17,10 +17,9 @@ import { MemoryRuntime } from './host/runtime.js'
 import { registerMemoryRpc } from './host/rpc.js'
 import { registerCaptureGuidance } from './host/capture-guidance.js'
 import { ProviderLoader } from './providers/loader.js'
-import { OpenAIEmbeddingProvider, resolveApiKey } from './providers/embedding.js'
-import { VectorChannel } from './providers/vector-channel.js'
+import { buildVectorChannels } from './providers/vector-setup.js'
 import { Distiller } from './providers/distill.js'
-import type { DistillProvider, VectorProvider } from './providers/types.js'
+import type { DistillProvider } from './providers/types.js'
 import type { HostContext } from './host/types.js'
 
 export { Config } from './config-schema.js'
@@ -67,43 +66,7 @@ export async function apply(ctx: HostContext, raw: DshMemConfig | undefined): Pr
   const store = await openRecordStore(ctx, config, warn)
 
   const loader = new ProviderLoader(warn)
-  const channels: VectorChannel[] = []
-  let vectorMode = 'off'
-  if (config.vector.enabled) {
-    warn('dshmem: vector recall is enabled; memory text and user queries may be sent to the configured embedding provider')
-    const channelOptions = {
-      timeoutMs: config.vector.timeoutMs,
-      maxCandidates: config.vector.maxCandidates,
-      topK: config.vector.topK,
-      minScore: config.vector.minScore,
-      concurrency: config.vector.concurrency,
-      cacheLimit: 4096,
-    }
-    if (config.vector.baseUrl !== '') {
-      const credentials = resolveApiKey(config.vector.apiKeyEnv, config.vector.apiKeyFile, config.vector.apiKey)
-      if (credentials.key === '') {
-        warn(`dshmem: vector recall needs a key (settings field, ${config.vector.apiKeyEnv}, or vector.apiKeyFile); continuing with lexical recall only`)
-      } else {
-        channels.push(new VectorChannel(new OpenAIEmbeddingProvider({
-          baseUrl: config.vector.baseUrl,
-          model: config.vector.model,
-          apiKey: credentials.key,
-          ...config.vector.dimensions > 0 ? { dimensions: config.vector.dimensions } : {},
-        }), channelOptions))
-        vectorMode = `openai:${config.vector.model}(${credentials.source})`
-      }
-    } else if (config.vector.provider !== '') {
-      const provider = await loader.load<VectorProvider>(config.vector.provider, 'vector', isVectorProvider)
-      if (provider === undefined) {
-        warn('dshmem: vector recall is enabled but no provider loaded; continuing with lexical recall only')
-      } else {
-        channels.push(new VectorChannel(provider, channelOptions))
-        vectorMode = provider.id
-      }
-    } else {
-      warn('dshmem: vector recall is enabled but neither vector.baseUrl nor vector.provider is set')
-    }
-  }
+  const { channels, vectorMode } = await buildVectorChannels(config, warn)
 
   const service = new MemoryService({
     store,
@@ -164,13 +127,6 @@ function asHostMeter(value: unknown): HostTokenMeter | undefined {
 }
 
 
-
-/** Shape check for one vector provider module. */
-function isVectorProvider(value: unknown): value is VectorProvider {
-  if (typeof value !== 'object' || value === null) return false
-  const candidate = value as { id?: unknown; embed?: unknown }
-  return typeof candidate.id === 'string' && candidate.id !== '' && typeof candidate.embed === 'function'
-}
 
 /** Shape check for one distillation provider module. */
 function isDistillProvider(value: unknown): value is DistillProvider {

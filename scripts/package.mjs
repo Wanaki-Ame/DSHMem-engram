@@ -42,6 +42,7 @@ const tempDir = join(outDir, `.unpacked-${tag}`)
 
 const requiredRuntime = [
   'dist/index.js',
+  'dist/mcp/cli.js',
   'client/client.js',
   'cordis.patch.yml',
   'locale/en.json',

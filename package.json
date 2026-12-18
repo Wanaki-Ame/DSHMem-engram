@@ -2,7 +2,7 @@
   "name": "dsh-engram",
   "version": "0.4.0",
   "private": true,
-  "description": "Engram: auditable long-term memory for DeepSeek Harness. View-level context budgeting, two-tier rendering, degradation diagnostics, n-gram recall with optional vector fusion, pluggable providers.",
+  "description": "Engram: auditable long-term memory for DeepSeek Harness and MCP-compatible agents. View-level context budgeting, two-tier rendering, degradation diagnostics, n-gram recall with optional vector fusion, pluggable providers.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -19,6 +19,9 @@
     "dsh-engram",
     "engram",
     "agent-memory",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
     "long-term-memory",
     "context-management",
     "token-budget",
@@ -30,10 +33,14 @@
   },
   "exports": {
     ".": "./dist/index.js",
+    "./mcp": "./dist/mcp/server.js",
     "./client": "./client/client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
+  },
+  "bin": {
+    "engram-mcp": "./dist/mcp/cli.js"
   },
   "files": [
     "dist",
@@ -72,6 +79,7 @@
     "score-decay": "node scripts/score-decay.mjs",
     "audit:memory": "node scripts/audit-memory.mjs",
     "audit:memory:strict": "node scripts/audit-memory.mjs --strict",
+    "mcp": "node dist/mcp/cli.js",
     "check:embedding": "node scripts/check-embedding.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },

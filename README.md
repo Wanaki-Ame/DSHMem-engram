@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml/badge.svg)](https://github.com/Wanaki-Ame/DSHMem-engram/actions/workflows/ci.yml)
 
-DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作一次可回放、可审计的“编译结果”：在 token 预算内选出记忆、渲染成块，并把预算、分层、丢弃、降级诊断和稳定视图 id 一起交给宿主与界面。
+DeepSeek Harness 的长期记忆插件，同时提供兼容 MCP 的独立 stdio 服务。Engram 把每一次记忆注入当作一次可回放、可审计的“编译结果”：在 token 预算内选出记忆、渲染成块，并把预算、分层、丢弃、降级诊断和稳定视图 id 一起交给宿主与界面。
 
 - 当前版本：**0.4.0**，变更见 [CHANGELOG.md](CHANGELOG.md)
 - 联调 / 验证宿主：**DSH 0.3.0-rc.2**；`engines.dsh`：`>=0.2.2-rc.2 <0.4.0-0`
@@ -17,6 +17,7 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 ## 特性一览
 
 - **记忆与任务工具**：五个基础记忆工具加 `memory_checkpoint_save` / `memory_checkpoint_resume` / `memory_feedback`，带稳定错误码、乐观版本检查和可追踪反馈。
+- **MCP 服务**：同一套记忆与任务工具可作为独立 MCP stdio 服务（`engram-mcp` / `dist/mcp/cli.js`）接入兼容 MCP 的 Agent；默认共享 `~/.dsh/dshmem` 的 Markdown 记忆库，启动时通过 MCP instructions 提示 Agent 在合适时调用记忆工具。
 - **记忆指令直存与自然表达捕获**：用户以“记住：”“帮我记一下”“别忘了”“remember that”“keep in mind that”等明确或自然表达提出记忆请求时，插件直接保存原文并确认；“以后都…/from now on…”类持久偏好和“我们决定…/we decided…”类项目决定也会直存并自动归类。开启时另向系统提示注册一段轻量记录引导，让当前模型对真正隐含的持久偏好、纠正或项目事实考虑调用 `memory_remember`；普通漫谈不会被确定性直存写入。
 - **三级作用域**：`session` → `project` → `global`，召回与按 id 操作使用同一套可见性检查。
 - **自动召回**：每次新的真实用户输入前注入一次，按消息 id 去重；工具循环、重试、被拒步骤不会重复或吞掉召回。
@@ -46,6 +47,7 @@ DeepSeek Harness 的长期记忆插件。Engram 把每一次记忆注入当作�
 | 包名 / bundle 名 | `dsh-engram` |
 | 插件行 id / profile 覆盖 id | `dshmem` |
 | 工具名 | 五个基础 `memory_*` 工具，以及 `memory_checkpoint_save`、`memory_checkpoint_resume`、`memory_feedback` |
+| MCP 入口 / 命令名 | `dist/mcp/cli.js` / `engram-mcp`（stdio，newline-delimited JSON-RPC 2.0） |
 | 存储域 / 设置命名空间 | `dshmem` |
 | 数据目录 | `~/.dsh/dshmem`（默认 Markdown 记录在 `memories/`；JSON 回退也在此）；旧存储域 `~/.dsh/storages/dshmem/` 仅作首次自动迁移来源 |
 
@@ -128,6 +130,82 @@ memory_recall    query="怎么运行测试"
 `memory_recall` 的 `topK` 与 `maxTokens` 只能收紧配置预算，不能突破。`memory_list` 的预览会被截断，需要完整正文时用 `memory_recall`。
 
 写入失败使用稳定错误码：`SCOPE_UNAVAILABLE`、`INVALID_INPUT`、`REV_CONFLICT`、`DUPLICATE_MEMORY`、`CAPACITY_REACHED`、`READ_ONLY`、`NOT_FOUND`、`STORE_ERROR`、`CLOSED`、`PROVIDER_UNAVAILABLE`。所有写操作都要求 `expectedRev`，并发修正只有一个能成功。
+
+## MCP 服务（兼容 MCP 的 Agent）
+
+同一套 Engram 记忆也可以脱离 DSH，作为独立的 **MCP（Model Context Protocol）stdio 服务**提供给兼容 MCP 的 Agent（Claude Desktop、Cursor、Claude Code、Codex 等）。DSH 插件与 MCP 服务共用记忆格式、工具行为和默认数据目录：
+
+- **入口**：`dist/mcp/cli.js`；`package.json` 的 `bin` 为 `engram-mcp`。从源码目录使用时先执行 `npm install && npm run build`（运行时仅依赖 `zod`），或直接 `npm run mcp -- --data-root ...`；解压离线包后也需要先 `npm install`。
+- **传输**：stdio，newline-delimited JSON-RPC 2.0；stdout 只写协议消息，诊断信息写 stderr。
+- **协议版本**：支持并回显 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`、`2024-10-07`；只发新版 `server/discover` 探测的客户端会收到 method-not-found，再回退到兼容的 `initialize` 握手。
+- **默认数据根**：`~/.dsh/dshmem`（与 DSH 插件默认的 Markdown 存储一致），可用 `--data-root` 覆盖。独立服务不依赖 DSH 安装，也不读取 DSH profile 配置；完整配置由 `--config <json>` 提供。
+
+### 客户端配置示例
+
+把下面这段加入支持 `mcpServers` 的 MCP 客户端配置（路径按本机调整）：
+
+```json
+{
+  "mcpServers": {
+    "engram": {
+      "command": "node",
+      "args": [
+        "C:\\path\\to\\DSHMem\\dist\\mcp\\cli.js",
+        "--data-root",
+        "C:\\Users\\you\\.dsh\\dshmem"
+      ],
+      "env": {
+        "ENGRAM_SESSION_ID": "my-agent"
+      }
+    }
+  }
+}
+```
+
+- 客户端启动进程的 cwd 决定 `project` 作用域的项目键（取仓库根）；也可以用 `--cwd` / `ENGRAM_CWD` 指定。
+- 安装/链接本包后可直接用 `engram-mcp`；从仓库使用时用 `node .../dist/mcp/cli.js`。
+- 默认读写 `~/.dsh/dshmem` 下与 DSH 插件相同的 Markdown 文件；给 MCP 指定另一个 `--data-root` 即可使用独立记忆库。
+
+### 暴露的工具
+
+MCP 服务注册与 DSH 插件同名的 8 个工具：`memory_remember`、`memory_recall`、`memory_update`、`memory_forget`、`memory_list`、`memory_checkpoint_save`、`memory_checkpoint_resume`、`memory_feedback`。参数、语义与错误码与[记忆与任务工具](#记忆与任务工具)一致；`memory_recall` 和 `memory_checkpoint_resume` 的文本末尾会附带 `view:<id>`（以及 tokens 用量），便于调用 `memory_feedback`。参数校验失败、只读模式、作用域和版本冲突以 MCP `isError: true` 的工具结果返回。
+
+初始化结果的 `instructions` 会提示 Agent：在让用户重复决定、命令、路径或偏好之前，或用户提到早先会话时，调用 `memory_recall`；在用户给出持久偏好、纠正、已确立项目事实或决定时考虑调用 `memory_remember`（每回合至多一条、先去重、跳过秘密/临时进展/猜测、尊重“不要记住”）。服务本身不记录普通对话，也没有额外后台模型；只有 Agent 调用上述工具时才会读写记忆。
+
+### 命令行与配置
+
+| 参数 | 环境变量 | 说明 |
+|---|---|---|
+| `--config <file>` | `ENGRAM_CONFIG` | JSON 配置文件，可包含任意 `DshMemConfig` 字段（如 `dataRoot`、`defaultScope`、`readOnly`、`persistSessionMemories`、`vector`） |
+| `--data-root <dir>` | `ENGRAM_DATA_ROOT` | 数据根目录；默认 `~/.dsh/dshmem` |
+| `--storage <backend>` | `ENGRAM_STORAGE` | `markdown`（默认）或 `json`；`domain` 在无 DSH 宿主时会告警并回退到 JSON |
+| `--cwd <dir>` | `ENGRAM_CWD` | 项目作用域使用的工作目录；默认进程 cwd |
+| `--session-id <id>` | `ENGRAM_SESSION_ID` | `session` 作用域与来源记录使用的会话 id；默认 `mcp-<pid>` |
+| `--project-id <id>` | `ENGRAM_PROJECT_ID` | 固定项目键，覆盖仓库根探测 |
+| `--read-only` | `ENGRAM_READ_ONLY` | 只读：拒绝写入，保留召回与列举 |
+| `--persist-session-memories` | `ENGRAM_PERSIST_SESSION_MEMORIES` | 让 `session` 记录也落盘（默认只驻进程内存） |
+| `-h, --help` / `-v, --version` | — | 帮助 / 版本 |
+
+JSON 配置示例（含可选的向量召回；密钥优先级与 DSH 配置相同：`apiKey` > `apiKeyFile` > `apiKeyEnv`，默认环境变量名 `DSHMEM_EMBEDDING_KEY`）：
+
+```json
+{
+  "dataRoot": "C:\\Users\\you\\.dsh\\dshmem",
+  "defaultScope": "project",
+  "vector": {
+    "enabled": true,
+    "baseUrl": "https://api.openai.com/v1",
+    "model": "text-embedding-3-small",
+    "apiKeyEnv": "DSHMEM_EMBEDDING_KEY"
+  }
+}
+```
+
+注意：
+
+- 当前只提供 stdio 传输，不包含 Streamable HTTP 服务端。仓库测试覆盖 MCP 协议握手、`tools/list`、`tools/call`、参数/只读/作用域错误、JSON 配置/环境变量/CLI 优先级、stdio CLI 进程与 Markdown 持久化；另用官方 MCP TypeScript 客户端 SDK 2.2.0 实测连接（经 `server/discover` 回退到 `initialize`）通过。
+- 与 DSH 插件同时使用时，两边各有内存索引：MCP 写入的文件在 DSH 插件重载后可见，DSH 写入的内存状态也不会推送到已启动的 MCP 进程；Markdown/JSON 后端没有跨进程写锁，建议只让一个宿主写入，或给 MCP 指定独立的 `dataRoot`。
+- 默认 `session` 只驻 MCP 进程内存；跨 MCP 进程重启保留需开启 `persistSessionMemories` 并固定 `--session-id`。
 
 ## 作用域
 
@@ -518,7 +596,7 @@ export default {
 ```powershell
 npm run typecheck    # 类型检查（tsc --noEmit）
 npm run build        # 输出 dist/（noEmitOnError，失败不写半成品）
-npm test             # 构建 + 146 个核心测试 + 28 个宿主测试（有 DSH 环境时运行）
+npm test             # 构建 + 151 个核心测试 + 28 个宿主测试（有 DSH 环境时运行）
 npm run verify       # 类型检查 + 核心测试（不需要本机安装 DSH）
 npm run test:unit    # 只跑核心测试（普通 node）
 npm run test:host    # 只跑宿主测试（缺少 DSH 环境时跳过）
@@ -532,11 +610,12 @@ npm run benchmark            # 自造语料离线回放
 npm run profile-budget -- --records 5000 --queries 200   # 合成大语料分层预算实验
 npm run score-decay          # scoreDecay 标定：16 题回放 + 标定语料
 npm run check:embedding      # 向量端点连通性检查
+npm run mcp -- --data-root ~/.dsh/dshmem   # 以独立 MCP stdio 服务运行
 ```
 
 ### 测试
 
-- **146 项核心测试**（`test/*.test.mjs`）：配置归一化与 get-only volatile 包装解包、明确与自然记忆表达解析及模型记录指引注册（`test/capture.test.mjs`）、默认 Markdown 存储与旧 `domain` 一次性迁移、`persistSessionMemories` 会话记录持久化、手改 frontmatter 兼容（`test/markdown-store.test.mjs` / `test/store.test.mjs` / `test/service.test.mjs`）、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与读写 RPC / 归属页编辑规则（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
+- **151 项核心测试**（`test/*.test.mjs`）：配置归一化与 get-only volatile 包装解包、明确与自然记忆表达解析及模型记录指引注册（`test/capture.test.mjs`）、默认 Markdown 存储与旧 `domain` 一次性迁移、`persistSessionMemories` 会话记录持久化、手改 frontmatter 兼容（`test/markdown-store.test.mjs` / `test/store.test.mjs` / `test/service.test.mjs`）、MCP 协议握手与 `server/discover` 回退、8 个 MCP 工具及错误/只读行为、JSON 配置/环境变量/CLI 优先级、stdio CLI 进程与 Markdown 持久化（`test/mcp.test.mjs`）、检索与打分、会话邻近扩展、token 预算 / 分档 / 披露、视图 id 与诊断、去重与作废、容量回收、蒸馏与向量通道、客户端契约、记忆页聚合与读写 RPC / 归属页编辑规则（`test/dashboard.test.mjs`）、manifest 守卫（`test/manifest.test.mjs`）等，全部可在普通 Node 下运行，不依赖 DSH 安装。
 - **28 项宿主测试**（`test/host/*.test.mjs`）：通过 `test/host/bootstrap.mjs` 的解析钩子直接从已安装 DSH 加载真实的 `defineTool`、`createUserMessage`、`defineDomain`、`evaluatePluginCompatibility`。`explicit-capture.test.mjs` 验证明确与自然记忆请求（含与自动召回并行、模糊表达与否定请求），`continuity.test.mjs` 验证任务检查点、恢复和反馈，`plugin.test.mjs` 覆盖会话记录默认清理与 `persistSessionMemories` 跨激活保留；其中 `runtime.test.mjs` 启动真实 Cordis 组合（storage + storage-json + storage-domain + session-data-persisted + session-projection + system-prompt + tools + tool-registry-native），按 profile 的方式挂载插件，经真实工具注册表调用 memory 工具、触发真实 `agent/pre-step` 瀑布，并确认显式 `storage: "domain"` 下记录以 `dshmem/records/<id>.json` 落盘和捕获指引提示段已注册；`contracts.test.mjs` 额外验证 get-only volatile 配置解包并用 `evaluatePluginCompatibility` 检查当前 manifest 接受运行中的 DSH 版本。
 - **客户端**：`test/client.test.mjs` 用轻量 React mock 检查模块 id = 包名、槽位注册（配置槽位、turn-tail、侧栏 `engram` 图标与 `main` 页面）、owner `ConfigPageForm` 读取、turn-tail 的 `useChat` 上下文节点读取与 legacy 回退、展开后的诊断与注入记录解析、记忆页统计与记录渲染 / 只读模式，并驱动有状态 hooks 走完新建、编辑、作废和删除的 RPC 请求流程。
 
@@ -556,7 +635,7 @@ npm run package
 | `SHA256SUMS.txt` | 两个归档的 SHA-256 校验和 |
 | `RELEASE_NOTES.md` | 当前版本 CHANGELOG 段落 + 安装说明 |
 
-`scripts/package.mjs` 会校验必须存在的运行时条目（`dist/index.js`、`client/client.js`、`cordis.patch.yml`、locale、icon 等），并确认 tarball 不包含 `src/` 或 `test/`。
+`scripts/package.mjs` 会校验必须存在的运行时条目（`dist/index.js`、`dist/mcp/cli.js`、`client/client.js`、`cordis.patch.yml`、locale、icon 等），并确认 tarball 不包含 `src/` 或 `test/`。
 
 仓库已纳入 `dist/` 构建产物，可以直接从 GitHub 仓库安装；发布包只包含 `dist/`、`client/` 等运行时文件，不包含 `src/` 与 `test/`。GitHub Actions：
 
@@ -594,12 +673,19 @@ src/
   governance/         容量回收、审计
   providers/          provider 契约、懒加载、向量通道、蒸馏、有界队列
   tools/definitions.ts 记忆与任务工具的定义与渲染
+  mcp/
+    server.ts         MCP 协议核心：JSON-RPC 2.0、initialize、tools/list、tools/call
+    tools.ts          8 个 MCP 工具的参数 schema、执行与文本渲染
+    runtime.ts        独立 MCP 运行时：配置、存储、向量通道、身份与工具装配
+    options.ts        JSON 配置 / ENGRAM_* 环境变量 / CLI 参数合并
+    stdio.ts          newline-delimited JSON-RPC stdio 传输
+    cli.ts            engram-mcp 可执行入口（package.json bin）
 client/client.js      浏览器半边：配置卡 + 回合尾部记忆视图（模块 id = dsh-engram）
 locale/               en / zh 显示元信息
 cordis.patch.yml      插件行插入（id: dshmem，name: dsh-engram）
-dist/                 构建产物（仓库纳入，供 GitHub 直接安装）
+dist/                 构建产物（仓库纳入，供 GitHub 直接安装；含 dist/mcp/cli.js）
 test/
-*.test.mjs          146 项核心测试（含 manifest 守卫、自然记忆请求解析、存储迁移与会话持久化）
+*.test.mjs          151 项核心测试（含 manifest 守卫、MCP 协议/工具/CLI、自然记忆请求解析、存储迁移与会话持久化）
 host/               28 项宿主契约与插件行为测试
   calibration/        自造语料（bank / queries / profile-mix）
 scripts/

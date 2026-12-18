@@ -46,9 +46,10 @@ test('the published file list carries every runtime entrypoint', () => {
   for (const entry of ['dist', 'client', 'cordis.patch.yml', 'locale/*.json', 'icon.svg', 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE']) {
     assert.ok(pkg.files.includes(entry), `files includes ${entry}`)
   }
-  for (const file of ['dist/index.js', 'client/client.js', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'icon.svg', 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE']) {
+  for (const file of ['dist/index.js', 'dist/mcp/cli.js', 'client/client.js', 'cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'icon.svg', 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE']) {
     assert.ok(existsSync(new URL(file, root)), `${file} exists`)
   }
+  assert.equal(pkg.bin?.['engram-mcp'], './dist/mcp/cli.js')
 })
 
 test('both locale files describe Engram', () => {

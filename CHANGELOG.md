@@ -2,7 +2,7 @@
 
 本文件记录 Engram（原 DSHMem）的版本变更。格式参考 Keep a Changelog，版本号遵循语义化版本。
 
-## [Unreleased]
+## [0.4.0] - 2026-12-20
 
 ### 新增
 
@@ -23,8 +23,6 @@
 ### 修复
 
 - 修复真实 Cordis 组合下整表 `volatile` 配置以仅暴露 `get()` 的包装传入、此前未被解包导致 profile 覆盖/配置卡设置回退默认值的问题；`storage`、`persistSessionMemories` 等配置现在会真正生效。
-
-## [0.4.0] - 2026-12-17
 
 ### 适配 DSH 0.3.0（含 0.3.0-rc.2）
 
